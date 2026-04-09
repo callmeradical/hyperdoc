@@ -1,0 +1,19 @@
+{
+  "ok": true,
+  "total": 15,
+  "remaining": 15,
+  "quality_gates": [
+    "npm run lint",
+    "npm run typecheck",
+    "npm run test:unit",
+    "npm run test:integration",
+    "npm run test:e2e",
+    "cargo test",
+    "cargo clippy -- -D warnings",
+    "npm run build",
+    "npm run build:desktop",
+    "npm run test:installers"
+  ],
+  "id": "US-001",
+  "title": "Scaffold monorepo and desktop runtime foundation"
+}

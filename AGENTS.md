@@ -1,0 +1,28 @@
+# Agent Ops Notes
+
+## Build/Test Commands
+
+Run from repo root:
+
+```bash
+npm run lint
+npm run typecheck
+npm run test:unit
+npm run test:integration
+npm run test:e2e
+cargo test
+cargo clippy -- -D warnings
+npm run build
+npm run build:desktop
+npm run test:installers
+```
+
+## Dev Startup
+
+`npm run dev` requires `HYPERDOC_COLLAB_URL`.
+
+Example:
+
+```bash
+HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev
+```

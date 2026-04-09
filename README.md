@@ -1,0 +1,54 @@
+# Hyperdoc Scaffold
+
+This repository contains the monorepo foundation for Hyperdoc (Tauri v2 + React + TypeScript).
+
+## Bootstrap (clean machine)
+
+1. Install required toolchains:
+   - Node.js 22+
+   - npm 10+
+   - Rust (rustup, including `cargo` and `rustc`)
+2. Install dependencies from repo root:
+
+```bash
+npm install
+```
+
+### Baseline dependency commands (explicit)
+
+The scaffold includes these baseline installs:
+
+```bash
+npm install react react-dom @tiptap/react @tiptap/pm @tauri-apps/api --workspace @hyperdoc/app-shell
+npm install -D typescript vite vitest @playwright/test eslint @eslint/js @typescript-eslint/parser @typescript-eslint/eslint-plugin @types/react @types/react-dom @types/node @vitejs/plugin-react
+```
+
+## Core quality gates
+
+```bash
+npm run lint
+npm run typecheck
+npm run test:unit
+npm run test:integration
+npm run test:e2e
+cargo test
+cargo clippy -- -D warnings
+npm run build
+npm run build:desktop
+npm run test:installers
+```
+
+## Startup preflight behavior
+
+`npm run dev` runs a preflight check and fails fast with actionable output if requirements are missing.
+
+Examples:
+- Missing env var: `HYPERDOC_COLLAB_URL`
+- Missing toolchain: `rustc` / `cargo`
+- Unsupported versions (Node.js < 22 or Rust < 1.77)
+
+Run dev with required env var:
+
+```bash
+HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev
+```

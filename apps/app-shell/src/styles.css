@@ -1,0 +1,18 @@
+:root {
+  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+  color: #1c2428;
+  background: linear-gradient(145deg, #f6fbf7 0%, #eef4f1 100%);
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 720px;
+  margin: 4rem auto;
+  padding: 2rem;
+  background: rgba(255, 255, 255, 0.75);
+  border: 1px solid #d4e3dc;
+  border-radius: 1rem;
+}

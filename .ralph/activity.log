@@ -1,0 +1,12 @@
+# Activity Log
+
+## Run Summary
+
+## Events
+
+[2026-04-09 14:17:51] ITERATION 1 start (mode=build story=US-001)
+[2026-04-09 14:18:08] Starting work on US-001: Scaffold monorepo and desktop runtime foundation
+[2026-04-09 14:20:43] ITERATION 1 start (mode=build story=US-001)
+[2026-04-09 14:21:49] US-001 start: auditing scaffold requirements and repository state.
+[2026-04-09 14:24:02] US-001 major change: scaffolded npm workspaces, React app shell, TS module packages, and Rust Tauri backend foundation with scripts/docs.
+[2026-04-09 14:31:43] US-001 verification complete: full quality-gate suite passed, startup negative/positive checks validated, browser verification passed with screenshot.

@@ -1,0 +1,442 @@
+{
+  "version": 1,
+  "project": "Hyperdoc",
+  "overview": "Build a cross-platform desktop markdown editor using Tauri v2 + React + TypeScript that combines MarkText-grade WYSIWYG editing, real-time collaboration via Yjs/Hocuspocus, git-backed document storage/versioning, and installable desktop packages for macOS and Windows.",
+  "goals": [
+    "Deliver a desktop-first markdown editor for macOS and Windows with high-fidelity WYSIWYG authoring.",
+    "Store all documents as markdown files in git repositories with durable history and standard workflows.",
+    "Support real-time multi-user editing with presence and offline merge behavior.",
+    "Provide a stable plugin API for editor extensions and ship first-party plugins for technical writing.",
+    "Ship a polished writing experience with themes, editing modes, keyboard-first controls, and export paths.",
+    "Ship installable application artifacts for both macOS and Windows that users can install without developer tooling."
+  ],
+  "nonGoals": [
+    "Linux platform support in the initial release stages.",
+    "User authentication and account management in initial collaboration release.",
+    "Third-party plugin marketplace or dynamic plugin distribution.",
+    "Plugin modifications to app shell, sidebar, menus, or toolbar.",
+    "Mobile or web-only versions of Hyperdoc.",
+    "Notion-style database blocks and non-markdown document models.",
+    "Paid or premium feature gating.",
+    "Custom user-authored theme definition format."
+  ],
+  "successMetrics": [
+    "Markdown roundtrip (markdown -> editor state -> markdown) is lossless for supported syntax across automated test corpus.",
+    "Open-edit-save flow creates a git commit with expected file diff in end-to-end testing.",
+    "Two collaborators see edits, cursors, and presence updates in under 250 ms on local test network.",
+    "Offline edit and reconnect merge test passes with no data loss in integration scenarios.",
+    "Opening a 10,000-line markdown file renders interactive editor state in under 2 seconds on reference hardware.",
+    "HTML and PDF export flows produce valid non-empty output files for representative documents on macOS and Windows CI.",
+    "Release CI produces installable artifacts (`.dmg`/`.app`) for macOS and (`.msi`/`.exe`) for Windows, and installer smoke tests pass on both platforms."
+  ],
+  "openQuestions": [
+    "Whether initial release is strictly new-project scaffold or should integrate with any pre-existing partial codebase.",
+    "Whether collaboration service hosting is self-managed only or includes an officially hosted option at launch.",
+    "Whether spell checking should rely solely on OS-native APIs or include Hunspell fallback by default.",
+    "Whether Stage 1 should include both one light and one dark theme only, or all theme tokens from the start.",
+    "Whether auto-commit defaults should be globally enabled or repository-scoped with first-run consent."
+  ],
+  "stack": {
+    "desktopFramework": "Tauri v2",
+    "framework": "React 18 + TypeScript + Vite",
+    "editorEngine": "TipTap v2 (ProseMirror)",
+    "hosting": "Desktop app distribution for macOS and Windows; separate Hocuspocus collaboration service",
+    "distribution": "Installable desktop artifacts via Tauri bundler (`.dmg`/`.app` for macOS, `.msi`/`.exe` for Windows)",
+    "database": "Git repository working tree as durable storage (no separate relational DB)",
+    "auth": "Deferred beyond initial collaboration release; anonymous or invite-link sessions initially",
+    "realtimeCollaboration": "Yjs + Hocuspocus",
+    "gitIntegration": "Rust git2 crate exposed via Tauri IPC",
+    "styling": "CSS variables for themes; component styling via CSS Modules or Tailwind",
+    "testing": "Vitest (unit/integration), Playwright or Tauri harness (E2E), cargo test for Rust layer"
+  },
+  "routes": [
+    {
+      "path": "/welcome",
+      "name": "Welcome",
+      "purpose": "Open existing repository, clone remote repository, or create Hyperdoc-managed repository."
+    },
+    {
+      "path": "/repo/:repoId/file/*",
+      "name": "Editor Workspace",
+      "purpose": "Primary editing route with file tree, tabs, editor surface, and save/version controls."
+    },
+    {
+      "path": "/repo/:repoId/history/:filePath",
+      "name": "Document History",
+      "purpose": "Show git log and diffs for selected markdown file."
+    },
+    {
+      "path": "/repo/:repoId/settings",
+      "name": "Repository Preferences",
+      "purpose": "Configure theme, editing mode defaults, auto-commit behavior, and collaboration endpoint."
+    },
+    {
+      "path": "/collab/:roomId",
+      "name": "Collaboration Session",
+      "purpose": "Enable real-time synchronized editing with presence and reconnect handling."
+    }
+  ],
+  "uiNotes": [
+    "Editor must render markdown formatting inline while preserving a distraction-free writing flow.",
+    "Support Source, Typewriter, and Focus modes with no content loss on mode switch.",
+    "Theme system must provide six named presets with OS dark mode default and user override.",
+    "Sidebar file tree and tab strip remain visible in workspace route and adapt to window size.",
+    "Keyboard shortcuts are first-class and cover all common formatting operations.",
+    "Collaboration UI shows remote cursors, selection highlights, and online participant indicators.",
+    "Error states for invalid math/mermaid syntax should be visible but non-destructive to source text.",
+    "Export actions must expose progress and success/failure feedback within the app shell."
+  ],
+  "dataModel": [
+    {
+      "entity": "Repository",
+      "fields": [
+        "id",
+        "name",
+        "rootPath",
+        "remoteUrl",
+        "defaultBranch",
+        "isManaged",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    {
+      "entity": "Document",
+      "fields": [
+        "path",
+        "repoId",
+        "title",
+        "markdownContent",
+        "frontMatter",
+        "lastSavedCommit",
+        "updatedAt"
+      ]
+    },
+    {
+      "entity": "EditorSession",
+      "fields": [
+        "sessionId",
+        "repoId",
+        "documentPath",
+        "mode",
+        "theme",
+        "isDirty",
+        "openedAt"
+      ]
+    },
+    {
+      "entity": "GitCommit",
+      "fields": [
+        "hash",
+        "repoId",
+        "author",
+        "message",
+        "timestamp",
+        "changedFiles"
+      ]
+    },
+    {
+      "entity": "CollaborationRoom",
+      "fields": [
+        "roomId",
+        "documentPath",
+        "participants",
+        "awarenessState",
+        "connectedAt"
+      ]
+    },
+    {
+      "entity": "PluginRegistration",
+      "fields": [
+        "name",
+        "version",
+        "extensions",
+        "active",
+        "registeredAt"
+      ]
+    }
+  ],
+  "importFormat": {
+    "description": "Primary import format is UTF-8 markdown files (CommonMark + GFM) optionally including YAML front matter at top of file.",
+    "example": {
+      "path": "docs/architecture.md",
+      "content": "---\ntitle: Hyperdoc\ntags: [editor, markdown]\n---\n\n# Hyperdoc\n\nInline math: $E=mc^2$\n\n```mermaid\nflowchart LR\nA-->B\n```"
+    }
+  },
+  "rules": [
+    "Git working tree markdown files are the durable source of truth.",
+    "Yjs CRDT state is session-scoped and must serialize back to markdown on save or session end.",
+    "If Yjs session state conflicts with persisted git state at session finalization, persisted git state wins unless user explicitly resolves conflict.",
+    "Plugins may extend editor content model and commands only; app shell extension points are out of scope.",
+    "Auto-commit should be debounced and produce deterministic commit messages including file path and timestamp context.",
+    "Roundtrip fidelity regressions are release blockers for supported markdown syntax.",
+    "All user-visible features must work on both macOS and Windows before stage completion.",
+    "Collaboration must preserve local offline edits and merge without dropping remote operations after reconnect.",
+    "A release candidate is incomplete until installable macOS and Windows packages are generated and verified via install/launch smoke tests."
+  ],
+  "qualityGates": [
+    "npm run lint",
+    "npm run typecheck",
+    "npm run test:unit",
+    "npm run test:integration",
+    "npm run test:e2e",
+    "cargo test",
+    "cargo clippy -- -D warnings",
+    "npm run build",
+    "npm run build:desktop",
+    "npm run test:installers"
+  ],
+  "stories": [
+    {
+      "id": "US-001",
+      "title": "Scaffold monorepo and desktop runtime foundation",
+      "status": "in_progress",
+      "dependsOn": [],
+      "description": "As a maintainer, I want a reproducible project scaffold for Tauri + React + TypeScript so that all later stories build on stable tooling.",
+      "acceptanceCriteria": [
+        "Initialize workspace packages for app shell, editor module, core plugin host, sync module, themes module, and Rust Tauri backend.",
+        "Install baseline dependencies with explicit commands documented in repo setup notes, including `npm install react react-dom @tiptap/react @tiptap/pm @tauri-apps/api` and dev dependencies for TypeScript/Vite/Vitest/Playwright.",
+        "Configure scripts for lint, typecheck, unit, integration, e2e, web build, desktop packaging (`build:desktop`), and installer smoke tests (`test:installers`) so each command in top-level quality gates resolves.",
+        "Example case: on a clean machine, running documented bootstrap commands and `npm run build` completes without missing package errors.",
+        "Negative case: if required environment variables or toolchain versions are absent, startup fails with actionable error output and non-zero exit."
+      ],
+      "startedAt": "2026-04-09T18:20:43.683315+00:00",
+      "completedAt": null,
+      "updatedAt": "2026-04-09T18:20:43.683476+00:00"
+    },
+    {
+      "id": "US-002",
+      "title": "Implement core markdown WYSIWYG editor with roundtrip fidelity",
+      "status": "open",
+      "dependsOn": [
+        "US-001"
+      ],
+      "description": "As a writer, I want inline markdown formatting in a WYSIWYG editor so that I can write without switching contexts while preserving markdown output.",
+      "acceptanceCriteria": [
+        "Provide TipTap editor configuration supporting CommonMark + GFM essentials: headings, emphasis, links, lists, blockquotes, code, images, and tables.",
+        "Add roundtrip conversion tests that assert markdown -> editor state -> markdown remains semantically equivalent for supported fixtures.",
+        "Expose editor component API to load markdown string and emit updated markdown on save.",
+        "Example case: fixture containing headings, nested lists, fenced code block, and table roundtrips with no loss of content semantics.",
+        "Negative case: unsupported syntax is preserved as source text rather than silently dropped or mutated."
+      ]
+    },
+    {
+      "id": "US-003",
+      "title": "Deliver Rust git command layer and debounced auto-commit",
+      "status": "open",
+      "dependsOn": [
+        "US-001"
+      ],
+      "description": "As a user, I want repository operations handled natively so that file saves produce reliable git history without CLI friction.",
+      "acceptanceCriteria": [
+        "Implement Tauri command surface for repo open/init, file read/write, status, commit, and log using git2 crate.",
+        "Implement debounced auto-commit workflow tied to save events with configurable commit message template.",
+        "Add integration tests against temporary repositories for init, status, commit, and log responses.",
+        "Example case: editing `README.md` and saving creates exactly one new commit after debounce interval with expected file diff.",
+        "Negative case: when repository has merge conflict markers or detached HEAD state, auto-commit is blocked and user receives clear remediation message."
+      ]
+    },
+    {
+      "id": "US-004",
+      "title": "Build application shell with welcome flow and workspace routes",
+      "status": "open",
+      "dependsOn": [
+        "US-002",
+        "US-003"
+      ],
+      "description": "As a user, I want clear entry and workspace screens so that I can open repositories and edit documents efficiently.",
+      "acceptanceCriteria": [
+        "Implement route `/welcome` with actions to open local repo, clone repo, or create managed repo.",
+        "Implement route `/repo/:repoId/file/*` using components `SidebarFileTree`, `TabBar`, `EditorPane`, and `StatusBar` with loading/empty/error states.",
+        "Wire file open/save actions between UI and git command layer.",
+        "Example case: from `/welcome`, user opens a repo, selects `docs/spec.md`, edits content, and save updates file plus git status indicator.",
+        "Negative case: opening a non-git folder fails gracefully with dialog explaining requirement and option to initialize repository."
+      ]
+    },
+    {
+      "id": "US-005",
+      "title": "Add toolbar and keyboard shortcut command system",
+      "status": "open",
+      "dependsOn": [
+        "US-004"
+      ],
+      "description": "As a keyboard-first user, I want formatting commands accessible via shortcuts and toolbar so that editing speed stays high.",
+      "acceptanceCriteria": [
+        "Implement shortcut map for bold, italic, code, headings, links, lists, undo/redo, and save across macOS/Windows conventions.",
+        "Toolbar actions must invoke same command handlers as shortcuts and reflect active selection state.",
+        "Automated tests verify command dispatch and resulting document model changes.",
+        "Example case: pressing shortcut for bold around selected text wraps it in strong formatting and updates markdown output.",
+        "Negative case: shortcut conflicts with restricted OS-level combos are ignored with non-blocking warning and no editor crash."
+      ]
+    },
+    {
+      "id": "US-006",
+      "title": "Implement theme engine with six preset themes",
+      "status": "open",
+      "dependsOn": [
+        "US-004"
+      ],
+      "description": "As a user, I want multiple built-in themes so that I can choose a comfortable visual style for long writing sessions.",
+      "acceptanceCriteria": [
+        "Define six named themes via CSS custom property sets and implement runtime `applyTheme(name)` switching.",
+        "Default theme follows OS preference and user override persists per repository settings.",
+        "Implement route `/repo/:repoId/settings` section for theme selection with preview state.",
+        "Example case: switching from `Cadmium Light` to `One Dark` updates editor/background/selection colors without reload.",
+        "Negative case: invalid or missing theme key falls back to safe default theme and logs structured warning."
+      ]
+    },
+    {
+      "id": "US-007",
+      "title": "Add Source, Typewriter, and Focus editing modes",
+      "status": "open",
+      "dependsOn": [
+        "US-004",
+        "US-006"
+      ],
+      "description": "As a user, I want mode switching for different writing workflows so that I can choose between raw source and distraction-reduced editing.",
+      "acceptanceCriteria": [
+        "Implement mode toggles in workspace UI for Source mode, Typewriter mode, and Focus mode.",
+        "Ensure document content and cursor position are preserved while switching modes.",
+        "Source mode must provide raw markdown editing surface; Typewriter keeps active line centered; Focus dims non-active blocks.",
+        "Example case: user switches Visual -> Source -> Focus while editing same file and sees identical saved markdown content afterward.",
+        "Negative case: unsupported mode value in persisted settings defaults to Visual mode with visible notice in preferences."
+      ]
+    },
+    {
+      "id": "US-008",
+      "title": "Create plugin registry and extension lifecycle APIs",
+      "status": "open",
+      "dependsOn": [
+        "US-002"
+      ],
+      "description": "As a developer, I want a stable plugin host API so that new editor capabilities can be added without modifying core editor code.",
+      "acceptanceCriteria": [
+        "Implement `HyperdocPlugin` contract and registry methods for register, list, get, activate, and deactivate.",
+        "Document plugin boundaries explicitly: editor extensions allowed, app shell modification disallowed.",
+        "Add lifecycle tests covering duplicate registration, activation order, and deactivation rollback.",
+        "Example case: test plugin registers one TipTap mark extension and command, then appears in active plugin list.",
+        "Negative case: plugin missing required metadata (`name` or `version`) is rejected with typed error and no partial registration."
+      ]
+    },
+    {
+      "id": "US-009",
+      "title": "Ship math and code block plugins",
+      "status": "open",
+      "dependsOn": [
+        "US-008"
+      ],
+      "description": "As a technical writer, I want equation and code block support so that I can produce engineering documentation directly in Hyperdoc.",
+      "acceptanceCriteria": [
+        "Add first-party packages `plugin-math` and `plugin-code-block` and register them through plugin host.",
+        "Document and run explicit install commands: `npm install katex` and `npm install shiki` (or selected syntax highlighter) with required CSS/assets wiring.",
+        "Math plugin supports inline and block LaTeX; code plugin supports fenced blocks with language selection and highlighting.",
+        "Example case: markdown containing `$E=mc^2$` and fenced `ts` block renders correctly in editor and exports back to markdown.",
+        "Negative case: invalid LaTeX or unknown code language shows non-destructive inline error state while preserving source text."
+      ]
+    },
+    {
+      "id": "US-010",
+      "title": "Ship emoji plugin and image paste/drag-drop flows",
+      "status": "open",
+      "dependsOn": [
+        "US-008",
+        "US-004"
+      ],
+      "description": "As a user, I want lightweight media insertion and emoji support so that I can compose rich documents quickly.",
+      "acceptanceCriteria": [
+        "Add first-party `plugin-emoji` with `:shortcode:` autocomplete and picker insertion support.",
+        "Enable clipboard paste and drag-drop for images into editor with deterministic file placement in repository and markdown link insertion.",
+        "Include dependency installation notes for any new packages required by picker or image handling utilities.",
+        "Example case: user drags `diagram.png` into editor and resulting markdown references saved asset path while image renders inline.",
+        "Negative case: dropping unsupported binary type (for example `.exe`) is blocked with clear validation message and no file write."
+      ]
+    },
+    {
+      "id": "US-011",
+      "title": "Add Mermaid, front matter, and table editing enhancements",
+      "status": "open",
+      "dependsOn": [
+        "US-009"
+      ],
+      "description": "As a writer, I want advanced markdown structures to be first-class so that docs with metadata, diagrams, and tables remain easy to author.",
+      "acceptanceCriteria": [
+        "Implement `plugin-mermaid` and `plugin-frontmatter` through plugin registry and preserve raw markdown compatibility.",
+        "Document required package installs such as `npm install mermaid js-yaml` and any runtime loading configuration.",
+        "Provide table editing controls for add/remove row/column and column reorder with keyboard accessibility.",
+        "Example case: document with YAML front matter, mermaid diagram, and two-column table edits and saves with expected markdown output.",
+        "Negative case: malformed front matter or invalid mermaid syntax surfaces recoverable parse errors and leaves raw text intact."
+      ]
+    },
+    {
+      "id": "US-012",
+      "title": "Expand git workflows: clone, push/pull, branches, log, diff",
+      "status": "open",
+      "dependsOn": [
+        "US-003",
+        "US-004"
+      ],
+      "description": "As a developer, I want complete repository workflows in-app so that I can manage document collaboration without leaving Hyperdoc.",
+      "acceptanceCriteria": [
+        "Implement clone from URL, remote sync (push/pull), branch create/switch/list, and file-level log/diff commands in Rust layer and UI actions.",
+        "Add route `/repo/:repoId/history/:filePath` with components `CommitList`, `DiffViewer`, and `BranchSwitcher` covering loading/empty/error states.",
+        "Integration tests validate clone, branch operations, and push/pull between two local test repositories.",
+        "Example case: user clones remote, creates branch `draft/spec-v2`, edits file, commits, and pushes successfully.",
+        "Negative case: push rejection from non-fast-forward remote displays remediation steps and does not lose local commits."
+      ]
+    },
+    {
+      "id": "US-013",
+      "title": "Implement multi-tab editing and repository file tree",
+      "status": "open",
+      "dependsOn": [
+        "US-004",
+        "US-012"
+      ],
+      "description": "As a user, I want to navigate and edit multiple files quickly so that large repository workflows stay efficient.",
+      "acceptanceCriteria": [
+        "Implement sidebar tree for repository paths with lazy loading and file-type icons.",
+        "Implement tab model supporting open, close, reorder, unsaved-change indicators, and restore on reopen.",
+        "Workspace route `/repo/:repoId/file/*` must render `SidebarFileTree` and `TabBar` with responsive layout states.",
+        "Example case: opening three markdown files creates three tabs, switching tabs preserves scroll and cursor positions.",
+        "Negative case: attempting to close app with dirty tabs prompts save/discard/cancel and prevents silent data loss."
+      ]
+    },
+    {
+      "id": "US-014",
+      "title": "Add real-time collaboration with presence and offline merge",
+      "status": "open",
+      "dependsOn": [
+        "US-002",
+        "US-003",
+        "US-013"
+      ],
+      "description": "As a collaborator, I want shared live editing with cursor presence and reconnect safety so that teams can co-author markdown documents.",
+      "acceptanceCriteria": [
+        "Integrate Yjs document binding into editor and connect to Hocuspocus over WebSocket at route `/collab/:roomId`.",
+        "Render remote cursors, participant labels, and online presence list in collaboration session UI states (connecting, connected, reconnecting, offline).",
+        "Queue local CRDT operations while offline and merge on reconnect before serialization to markdown and git commit.",
+        "Example case: two clients edit same paragraph concurrently and both see merged result plus presence updates in session.",
+        "Negative case: network drop during editing does not crash editor; reconnect merges queued operations without dropping local changes."
+      ]
+    },
+    {
+      "id": "US-015",
+      "title": "Deliver export, installers, spell check, and platform polish",
+      "status": "open",
+      "dependsOn": [
+        "US-011",
+        "US-013"
+      ],
+      "description": "As an end user, I want production-quality desktop behavior so that Hyperdoc is viable for daily writing and publishing tasks.",
+      "acceptanceCriteria": [
+        "Implement HTML and PDF export actions with destination picker, progress feedback, and completion notifications.",
+        "Integrate spell checking via OS-native APIs or configured Hunspell fallback and ensure code blocks are excluded from spell warnings.",
+        "Add native menus, file associations for `.md`, multi-window support, and auto-update integration points for macOS/Windows builds.",
+        "Configure Tauri bundling to generate installable artifacts for both platforms: macOS (`.dmg`/`.app`) and Windows (`.msi`/`.exe`).",
+        "Add platform packaging docs and CI steps for code signing/notarization-ready outputs and reproducible installer generation.",
+        "Example case: user exports current document to PDF and HTML and both files open with expected rendered content.",
+        "Negative case: installer build failure on one platform blocks release, reports actionable diagnostics, and does not publish partial artifacts."
+      ]
+    }
+  ]
+}
