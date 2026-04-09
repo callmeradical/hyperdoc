@@ -1,20 +1,24 @@
-import { MarkdownEditor } from '@hyperdoc/editor';
+import { MarkdownEditor, type MarkdownEditorMode } from '@hyperdoc/editor';
 
 export interface EditorPaneProps {
   filePath: string | null;
   markdown: string;
+  mode: MarkdownEditorMode;
   isLoading: boolean;
   isSaving: boolean;
   errorMessage: string | null;
+  onMarkdownChange(markdown: string): void;
   onSave(markdown: string): void;
 }
 
 export function EditorPane({
   filePath,
   markdown,
+  mode,
   isLoading,
   isSaving,
   errorMessage,
+  onMarkdownChange,
   onSave
 }: EditorPaneProps) {
   if (isLoading) {
@@ -46,7 +50,9 @@ export function EditorPane({
 
       <MarkdownEditor
         markdown={markdown}
+        mode={mode}
         saveLabel={isSaving ? 'Saving...' : 'Save'}
+        onChange={onMarkdownChange}
         onSave={onSave}
       />
     </section>

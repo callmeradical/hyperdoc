@@ -10,6 +10,11 @@ import { EditorPane } from './components/EditorPane';
 import { SidebarFileTree } from './components/SidebarFileTree';
 import { StatusBar } from './components/StatusBar';
 import { TabBar } from './components/TabBar';
+import {
+  EDITOR_MODE_LABELS,
+  EDITOR_MODE_OPTIONS,
+  resolveEditorModePreference
+} from './editorModes';
 import { gitClient, isNonGitError, RepoInfo, RepoStatusResponse } from './gitClient';
 
 type Route =
@@ -53,9 +58,11 @@ interface InitPrompt {
 }
 
 type RepoThemeOverrides = Record<string, string>;
+type RepoEditorModeOverrides = Record<string, string>;
 
 const REPO_REGISTRY_KEY = 'hyperdoc.repo-registry.v1';
 const REPO_THEME_OVERRIDES_KEY = 'hyperdoc.repo-theme-overrides.v1';
+const REPO_EDITOR_MODE_OVERRIDES_KEY = 'hyperdoc.repo-editor-mode-overrides.v1';
 
 const DEFAULT_AUTO_COMMIT_CONFIG = {
   enabled: false,
@@ -216,6 +223,45 @@ function writeRepoThemeOverrides(overrides: RepoThemeOverrides): void {
   window.localStorage.setItem(REPO_THEME_OVERRIDES_KEY, JSON.stringify(overrides));
 }
 
+function readRepoEditorModeOverrides(): RepoEditorModeOverrides {
+  if (typeof window === 'undefined') {
+    return {};
+  }
+
+  try {
+    const raw = window.localStorage.getItem(REPO_EDITOR_MODE_OVERRIDES_KEY);
+    if (!raw) {
+      return {};
+    }
+
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') {
+      return {};
+    }
+
+    const sanitizedOverrides: RepoEditorModeOverrides = {};
+    Object.entries(parsed).forEach(([repoId, mode]) => {
+      if (typeof repoId !== 'string') {
+        return;
+      }
+
+      sanitizedOverrides[repoId] = String(mode);
+    });
+
+    return sanitizedOverrides;
+  } catch {
+    return {};
+  }
+}
+
+function writeRepoEditorModeOverrides(overrides: RepoEditorModeOverrides): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  window.localStorage.setItem(REPO_EDITOR_MODE_OVERRIDES_KEY, JSON.stringify(overrides));
+}
+
 function readSystemDarkPreference(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return false;
@@ -341,6 +387,9 @@ export function App() {
   const [repoThemeOverrides, setRepoThemeOverrides] = useState<RepoThemeOverrides>(
     readRepoThemeOverrides
   );
+  const [repoEditorModeOverrides, setRepoEditorModeOverrides] = useState<RepoEditorModeOverrides>(
+    readRepoEditorModeOverrides
+  );
   const [prefersDarkMode, setPrefersDarkMode] = useState(readSystemDarkPreference);
   const [themePreviewKey, setThemePreviewKey] = useState<string | null>(null);
 
@@ -371,6 +420,12 @@ export function App() {
 
   const systemThemeKey = useMemo(() => getDefaultThemeKey(prefersDarkMode), [prefersDarkMode]);
   const activeRepoThemeOverride = activeRepo ? repoThemeOverrides[activeRepo.id] ?? null : null;
+  const activeRepoEditorModeRaw = activeRepo ? repoEditorModeOverrides[activeRepo.id] : undefined;
+  const activeEditorModePreference = useMemo(
+    () => resolveEditorModePreference(activeRepoEditorModeRaw),
+    [activeRepoEditorModeRaw]
+  );
+  const activeEditorMode = activeEditorModePreference.mode;
   const themeKeyToApply = themePreviewKey ?? activeRepoThemeOverride ?? systemThemeKey;
   const activeTheme =
     getThemeByKey(themeKeyToApply) ?? getThemeByKey(SAFE_DEFAULT_THEME_KEY) ?? THEMES[0];
@@ -839,6 +894,50 @@ export function App() {
     setLastAction(`Theme reset to system default (${resolvedSystemTheme?.name ?? systemThemeKey})`);
   }, [activeRepo, systemThemeKey]);
 
+  const handleSelectEditorMode = useCallback(
+    (mode: (typeof EDITOR_MODE_OPTIONS)[number]['value']) => {
+      if (!activeRepo) {
+        return;
+      }
+
+      setRepoEditorModeOverrides((currentOverrides) => {
+        const nextOverrides = {
+          ...currentOverrides,
+          [activeRepo.id]: mode
+        };
+        writeRepoEditorModeOverrides(nextOverrides);
+        return nextOverrides;
+      });
+
+      setLastAction(`Editor mode set to ${EDITOR_MODE_LABELS[mode]}`);
+    },
+    [activeRepo]
+  );
+
+  const handleEditorMarkdownChange = useCallback(
+    (markdown: string) => {
+      if (!activeFilePath) {
+        return;
+      }
+
+      setTabs((currentTabs) => {
+        const currentTab = currentTabs[activeFilePath];
+        if (!currentTab || currentTab.markdown === markdown) {
+          return currentTabs;
+        }
+
+        return {
+          ...currentTabs,
+          [activeFilePath]: {
+            ...currentTab,
+            markdown
+          }
+        };
+      });
+    },
+    [activeFilePath]
+  );
+
   const handleSave = useCallback(
     async (markdown: string) => {
       if (!activeRepo || !activeFilePath) {
@@ -1101,6 +1200,38 @@ export function App() {
               Use system default
             </button>
           </div>
+
+          <h2>Editing Mode</h2>
+          <p>Choose the default editing workflow for this repository.</p>
+
+          {activeEditorModePreference.invalidValue ? (
+            <p className="panel-state panel-state-error">
+              Unsupported persisted editing mode value <code>{activeEditorModePreference.invalidValue}</code>{' '}
+              was found. Hyperdoc defaulted to <strong>Visual</strong>.
+            </p>
+          ) : null}
+
+          <div className="mode-toggle-group" role="radiogroup" aria-label="Repository editing mode">
+            {EDITOR_MODE_OPTIONS.map((modeOption) => {
+              const selected = activeEditorMode === modeOption.value;
+              return (
+                <button
+                  key={modeOption.value}
+                  type="button"
+                  className={selected ? 'mode-toggle mode-toggle-active' : 'mode-toggle'}
+                  aria-pressed={selected}
+                  onClick={() => handleSelectEditorMode(modeOption.value)}
+                  title={modeOption.description}
+                >
+                  {modeOption.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <p className="panel-state">
+            Active mode: <strong>{EDITOR_MODE_LABELS[activeEditorMode]}</strong>
+          </p>
         </section>
       </main>
     );
@@ -1125,8 +1256,26 @@ export function App() {
           <h1>{activeRepo.label}</h1>
           <p>{activeRepo.rootPath}</p>
           <p>Theme: {activeTheme.name}</p>
+          <p>Editor mode: {EDITOR_MODE_LABELS[activeEditorMode]}</p>
         </div>
         <div className="workspace-header-actions">
+          <div className="mode-toggle-group" role="radiogroup" aria-label="Workspace editing mode">
+            {EDITOR_MODE_OPTIONS.map((modeOption) => {
+              const selected = activeEditorMode === modeOption.value;
+              return (
+                <button
+                  key={modeOption.value}
+                  type="button"
+                  className={selected ? 'mode-toggle mode-toggle-active' : 'mode-toggle'}
+                  aria-pressed={selected}
+                  onClick={() => handleSelectEditorMode(modeOption.value)}
+                  title={modeOption.description}
+                >
+                  {modeOption.label}
+                </button>
+              );
+            })}
+          </div>
           <button type="button" className="button-secondary" onClick={handleOpenSettings}>
             Theme settings
           </button>
@@ -1150,9 +1299,11 @@ export function App() {
           <EditorPane
             filePath={activeFilePath}
             markdown={activeTab?.markdown ?? ''}
+            mode={activeEditorMode}
             isLoading={Boolean(activeFilePath) && (activeTab?.isLoading ?? true)}
             isSaving={activeTab?.isSaving ?? false}
             errorMessage={activeTab?.errorMessage ?? null}
+            onMarkdownChange={handleEditorMarkdownChange}
             onSave={handleSave}
           />
         </section>

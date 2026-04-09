@@ -204,6 +204,7 @@ p {
   display: flex;
   gap: 0.55rem;
   flex-wrap: wrap;
+  align-items: center;
 }
 
 .workspace-header p {
@@ -325,6 +326,32 @@ p {
   font-weight: 650;
 }
 
+.mode-toggle-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.mode-toggle {
+  background: var(--surface-panel-strong);
+  color: var(--ink-700);
+  border: 1px solid var(--line-300);
+  border-radius: 999px;
+  padding: 0.38rem 0.75rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.mode-toggle:hover:enabled {
+  background: var(--surface-panel-muted);
+}
+
+.mode-toggle-active {
+  border-color: var(--tab-active-border);
+  background: var(--tab-active-bg);
+  color: var(--ink-900);
+}
+
 .hyperdoc-editor-shell {
   display: grid;
   gap: 0.7rem;
@@ -365,6 +392,16 @@ p {
   color: #8a6c14;
 }
 
+.hyperdoc-editor-scroll-container {
+  max-height: min(68vh, 780px);
+  overflow: auto;
+  border-radius: 0.75rem;
+}
+
+.hyperdoc-editor-shell-mode-typewriter .hyperdoc-editor-scroll-container {
+  scroll-behavior: smooth;
+}
+
 .hyperdoc-editor-content {
   min-height: 280px;
   margin: 0;
@@ -380,6 +417,52 @@ p {
 .hyperdoc-editor-content *::selection {
   background: var(--editor-selection-bg);
   color: var(--editor-selection-fg);
+}
+
+.hyperdoc-editor-shell-mode-focus .hyperdoc-editor-content {
+  position: relative;
+}
+
+.hyperdoc-editor-shell-mode-focus .hyperdoc-editor-content::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(
+    to bottom,
+    rgba(246, 248, 251, 0.62) 0,
+    rgba(246, 248, 251, 0.62) var(--focus-active-top, 0px),
+    rgba(246, 248, 251, 0) var(--focus-active-top, 0px),
+    rgba(246, 248, 251, 0) calc(var(--focus-active-top, 0px) + var(--focus-active-height, 0px)),
+    rgba(246, 248, 251, 0.62) calc(var(--focus-active-top, 0px) + var(--focus-active-height, 0px)),
+    rgba(246, 248, 251, 0.62) 100%
+  );
+  transition: background 120ms ease;
+}
+
+.hyperdoc-editor-source-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.hyperdoc-editor-source {
+  width: 100%;
+  min-height: 320px;
+  max-height: min(68vh, 780px);
+  border-radius: 0.75rem;
+  border: 1px solid var(--line-300);
+  background: var(--editor-bg);
+  color: var(--ink-900);
+  padding: 0.85rem;
+  line-height: 1.5;
+  resize: vertical;
+  font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
+}
+
+.hyperdoc-editor-source:focus-visible {
+  outline: 2px solid var(--accent-500);
+  outline-offset: 2px;
 }
 
 .settings-panel {
@@ -479,6 +562,10 @@ p {
   }
 
   .workspace-header-actions {
+    width: 100%;
+  }
+
+  .mode-toggle-group {
     width: 100%;
   }
 
