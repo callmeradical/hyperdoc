@@ -48655,3 +48655,1171 @@ index c2dccd3e3cfced06ce745bbab3fefb8587cc1831..f80ce1a3526d6f4f7f07bebdf60439b9
    editorStateToMarkdown,
    hasUnsupportedMarkdownSyntax,
 
+exec
+/bin/zsh -lc 'git add -A && git commit -m "chore(ralph): record us-007 progress logs"' in /Users/lars/hyperdoc
+ succeeded in 0ms:
+[main 3bb3dc1] chore(ralph): record us-007 progress logs
+ 3 files changed, 3605 insertions(+)
+
+diff --git a//Users/lars/.agents/skills/skills/dev-browser/tmp/us007-browser-check.ts b//Users/lars/.agents/skills/skills/dev-browser/tmp/us007-browser-check.ts
+index 0d02512554669334f3d947e8e5266d3d5f1f1785..7ced761a35f14d7f02971701dba169fedd158ab4
+--- a//Users/lars/.agents/skills/skills/dev-browser/tmp/us007-browser-check.ts
++++ b//Users/lars/.agents/skills/skills/dev-browser/tmp/us007-browser-check.ts
+@@ -42,38 +42,15 @@
+     if (!(content instanceof HTMLElement)) {
+       return { ok: false, reason: 'editor content missing' };
+     }
+-
+-    const blockChildren = Array.from(content.children).filter(
+-      (child): child is HTMLElement => child instanceof HTMLElement
+-    );
+-
+-    const activeBlock = blockChildren.find((child) =>
+-      child.classList.contains('hyperdoc-editor-active-block')
+-    );
+-
+-    if (!activeBlock) {
+-      return { ok: false, reason: 'focus active block missing' };
+-    }
+-
+-    const comparisonBlock = blockChildren.find((child) => child !== activeBlock);
+-    if (!comparisonBlock) {
+-      return { ok: false, reason: 'need at least two blocks to verify dimming' };
+-    }
+-
+-    const activeOpacity = Number.parseFloat(getComputedStyle(activeBlock).opacity || '1');
+-    const otherOpacity = Number.parseFloat(getComputedStyle(comparisonBlock).opacity || '1');
+-
++    const activeTop = content.style.getPropertyValue('--focus-active-top');
++    const activeHeight = content.style.getPropertyValue('--focus-active-height');
++    const overlay = getComputedStyle(content, '::after').backgroundImage;
++    const parsedHeight = Number.parseFloat(activeHeight);
+     return {
+-      ok: activeOpacity > otherOpacity,
+-      activeOpacity,
+-      otherOpacity,
+-      activeTag: activeBlock.tagName,
+-      activeClass: activeBlock.className,
+-      allChildren: blockChildren.map((child) => ({
+-        tag: child.tagName,
+-        className: child.className,
+-        opacity: getComputedStyle(child).opacity
+-      }))
++      ok: overlay.includes('gradient') && Number.isFinite(parsedHeight) && parsedHeight > 0,
++      activeTop,
++      activeHeight,
++      overlay
+     };
+   });
+ 
+diff --git a/apps/app-shell/src/App.tsx b/apps/app-shell/src/App.tsx
+index 83d6b0d28688361587f4e0eb1b14d8a0a7dcff38..4bfaf7ad10eab23a97b6766305030bc073a2356d
+--- a/apps/app-shell/src/App.tsx
++++ b/apps/app-shell/src/App.tsx
+@@ -10,6 +10,11 @@
+ import { SidebarFileTree } from './components/SidebarFileTree';
+ import { StatusBar } from './components/StatusBar';
+ import { TabBar } from './components/TabBar';
++import {
++  EDITOR_MODE_LABELS,
++  EDITOR_MODE_OPTIONS,
++  resolveEditorModePreference
++} from './editorModes';
+ import { gitClient, isNonGitError, RepoInfo, RepoStatusResponse } from './gitClient';
+ 
+ type Route =
+@@ -53,9 +58,11 @@
+ }
+ 
+ type RepoThemeOverrides = Record<string, string>;
++type RepoEditorModeOverrides = Record<string, string>;
+ 
+ const REPO_REGISTRY_KEY = 'hyperdoc.repo-registry.v1';
+ const REPO_THEME_OVERRIDES_KEY = 'hyperdoc.repo-theme-overrides.v1';
++const REPO_EDITOR_MODE_OVERRIDES_KEY = 'hyperdoc.repo-editor-mode-overrides.v1';
+ 
+ const DEFAULT_AUTO_COMMIT_CONFIG = {
+   enabled: false,
+@@ -216,6 +223,45 @@
+   window.localStorage.setItem(REPO_THEME_OVERRIDES_KEY, JSON.stringify(overrides));
+ }
+ 
++function readRepoEditorModeOverrides(): RepoEditorModeOverrides {
++  if (typeof window === 'undefined') {
++    return {};
++  }
++
++  try {
++    const raw = window.localStorage.getItem(REPO_EDITOR_MODE_OVERRIDES_KEY);
++    if (!raw) {
++      return {};
++    }
++
++    const parsed = JSON.parse(raw) as Record<string, unknown>;
++    if (!parsed || typeof parsed !== 'object') {
++      return {};
++    }
++
++    const sanitizedOverrides: RepoEditorModeOverrides = {};
++    Object.entries(parsed).forEach(([repoId, mode]) => {
++      if (typeof repoId !== 'string') {
++        return;
++      }
++
++      sanitizedOverrides[repoId] = String(mode);
++    });
++
++    return sanitizedOverrides;
++  } catch {
++    return {};
++  }
++}
++
++function writeRepoEditorModeOverrides(overrides: RepoEditorModeOverrides): void {
++  if (typeof window === 'undefined') {
++    return;
++  }
++
++  window.localStorage.setItem(REPO_EDITOR_MODE_OVERRIDES_KEY, JSON.stringify(overrides));
++}
++
+ function readSystemDarkPreference(): boolean {
+   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+     return false;
+@@ -341,6 +387,9 @@
+   const [repoThemeOverrides, setRepoThemeOverrides] = useState<RepoThemeOverrides>(
+     readRepoThemeOverrides
+   );
++  const [repoEditorModeOverrides, setRepoEditorModeOverrides] = useState<RepoEditorModeOverrides>(
++    readRepoEditorModeOverrides
++  );
+   const [prefersDarkMode, setPrefersDarkMode] = useState(readSystemDarkPreference);
+   const [themePreviewKey, setThemePreviewKey] = useState<string | null>(null);
+ 
+@@ -371,6 +420,12 @@
+ 
+   const systemThemeKey = useMemo(() => getDefaultThemeKey(prefersDarkMode), [prefersDarkMode]);
+   const activeRepoThemeOverride = activeRepo ? repoThemeOverrides[activeRepo.id] ?? null : null;
++  const activeRepoEditorModeRaw = activeRepo ? repoEditorModeOverrides[activeRepo.id] : undefined;
++  const activeEditorModePreference = useMemo(
++    () => resolveEditorModePreference(activeRepoEditorModeRaw),
++    [activeRepoEditorModeRaw]
++  );
++  const activeEditorMode = activeEditorModePreference.mode;
+   const themeKeyToApply = themePreviewKey ?? activeRepoThemeOverride ?? systemThemeKey;
+   const activeTheme =
+     getThemeByKey(themeKeyToApply) ?? getThemeByKey(SAFE_DEFAULT_THEME_KEY) ?? THEMES[0];
+@@ -839,6 +894,50 @@
+     setLastAction(`Theme reset to system default (${resolvedSystemTheme?.name ?? systemThemeKey})`);
+   }, [activeRepo, systemThemeKey]);
+ 
++  const handleSelectEditorMode = useCallback(
++    (mode: (typeof EDITOR_MODE_OPTIONS)[number]['value']) => {
++      if (!activeRepo) {
++        return;
++      }
++
++      setRepoEditorModeOverrides((currentOverrides) => {
++        const nextOverrides = {
++          ...currentOverrides,
++          [activeRepo.id]: mode
++        };
++        writeRepoEditorModeOverrides(nextOverrides);
++        return nextOverrides;
++      });
++
++      setLastAction(`Editor mode set to ${EDITOR_MODE_LABELS[mode]}`);
++    },
++    [activeRepo]
++  );
++
++  const handleEditorMarkdownChange = useCallback(
++    (markdown: string) => {
++      if (!activeFilePath) {
++        return;
++      }
++
++      setTabs((currentTabs) => {
++        const currentTab = currentTabs[activeFilePath];
++        if (!currentTab || currentTab.markdown === markdown) {
++          return currentTabs;
++        }
++
++        return {
++          ...currentTabs,
++          [activeFilePath]: {
++            ...currentTab,
++            markdown
++          }
++        };
++      });
++    },
++    [activeFilePath]
++  );
++
+   const handleSave = useCallback(
+     async (markdown: string) => {
+       if (!activeRepo || !activeFilePath) {
+@@ -1101,6 +1200,38 @@
+               Use system default
+             </button>
+           </div>
++
++          <h2>Editing Mode</h2>
++          <p>Choose the default editing workflow for this repository.</p>
++
++          {activeEditorModePreference.invalidValue ? (
++            <p className="panel-state panel-state-error">
++              Unsupported persisted editing mode value <code>{activeEditorModePreference.invalidValue}</code>{' '}
++              was found. Hyperdoc defaulted to <strong>Visual</strong>.
++            </p>
++          ) : null}
++
++          <div className="mode-toggle-group" role="radiogroup" aria-label="Repository editing mode">
++            {EDITOR_MODE_OPTIONS.map((modeOption) => {
++              const selected = activeEditorMode === modeOption.value;
++              return (
++                <button
++                  key={modeOption.value}
++                  type="button"
++                  className={selected ? 'mode-toggle mode-toggle-active' : 'mode-toggle'}
++                  aria-pressed={selected}
++                  onClick={() => handleSelectEditorMode(modeOption.value)}
++                  title={modeOption.description}
++                >
++                  {modeOption.label}
++                </button>
++              );
++            })}
++          </div>
++
++          <p className="panel-state">
++            Active mode: <strong>{EDITOR_MODE_LABELS[activeEditorMode]}</strong>
++          </p>
+         </section>
+       </main>
+     );
+@@ -1125,8 +1256,26 @@
+           <h1>{activeRepo.label}</h1>
+           <p>{activeRepo.rootPath}</p>
+           <p>Theme: {activeTheme.name}</p>
++          <p>Editor mode: {EDITOR_MODE_LABELS[activeEditorMode]}</p>
+         </div>
+         <div className="workspace-header-actions">
++          <div className="mode-toggle-group" role="radiogroup" aria-label="Workspace editing mode">
++            {EDITOR_MODE_OPTIONS.map((modeOption) => {
++              const selected = activeEditorMode === modeOption.value;
++              return (
++                <button
++                  key={modeOption.value}
++                  type="button"
++                  className={selected ? 'mode-toggle mode-toggle-active' : 'mode-toggle'}
++                  aria-pressed={selected}
++                  onClick={() => handleSelectEditorMode(modeOption.value)}
++                  title={modeOption.description}
++                >
++                  {modeOption.label}
++                </button>
++              );
++            })}
++          </div>
+           <button type="button" className="button-secondary" onClick={handleOpenSettings}>
+             Theme settings
+           </button>
+@@ -1150,9 +1299,11 @@
+           <EditorPane
+             filePath={activeFilePath}
+             markdown={activeTab?.markdown ?? ''}
++            mode={activeEditorMode}
+             isLoading={Boolean(activeFilePath) && (activeTab?.isLoading ?? true)}
+             isSaving={activeTab?.isSaving ?? false}
+             errorMessage={activeTab?.errorMessage ?? null}
++            onMarkdownChange={handleEditorMarkdownChange}
+             onSave={handleSave}
+           />
+         </section>
+diff --git a/apps/app-shell/src/components/EditorPane.tsx b/apps/app-shell/src/components/EditorPane.tsx
+index 272728f9eb10bbe4ffdbd10496e5ce7c531489d0..667e333eacd5b57bfbb4d6f84126897041e072be
+--- a/apps/app-shell/src/components/EditorPane.tsx
++++ b/apps/app-shell/src/components/EditorPane.tsx
+@@ -1,20 +1,24 @@
+-import { MarkdownEditor } from '@hyperdoc/editor';
++import { MarkdownEditor, type MarkdownEditorMode } from '@hyperdoc/editor';
+ 
+ export interface EditorPaneProps {
+   filePath: string | null;
+   markdown: string;
++  mode: MarkdownEditorMode;
+   isLoading: boolean;
+   isSaving: boolean;
+   errorMessage: string | null;
++  onMarkdownChange(markdown: string): void;
+   onSave(markdown: string): void;
+ }
+ 
+ export function EditorPane({
+   filePath,
+   markdown,
++  mode,
+   isLoading,
+   isSaving,
+   errorMessage,
++  onMarkdownChange,
+   onSave
+ }: EditorPaneProps) {
+   if (isLoading) {
+@@ -46,7 +50,9 @@
+ 
+       <MarkdownEditor
+         markdown={markdown}
++        mode={mode}
+         saveLabel={isSaving ? 'Saving...' : 'Save'}
++        onChange={onMarkdownChange}
+         onSave={onSave}
+       />
+     </section>
+diff --git a/apps/app-shell/src/styles.css b/apps/app-shell/src/styles.css
+index 798142ee5671a61e1d5f283814e607486a2b6715..67339d85effc9b95d936c03a9e30b347157fa13b
+--- a/apps/app-shell/src/styles.css
++++ b/apps/app-shell/src/styles.css
+@@ -204,6 +204,7 @@
+   display: flex;
+   gap: 0.55rem;
+   flex-wrap: wrap;
++  align-items: center;
+ }
+ 
+ .workspace-header p {
+@@ -325,6 +326,32 @@
+   font-weight: 650;
+ }
+ 
++.mode-toggle-group {
++  display: inline-flex;
++  flex-wrap: wrap;
++  gap: 0.35rem;
++}
++
++.mode-toggle {
++  background: var(--surface-panel-strong);
++  color: var(--ink-700);
++  border: 1px solid var(--line-300);
++  border-radius: 999px;
++  padding: 0.38rem 0.75rem;
++  font-size: 0.82rem;
++  font-weight: 600;
++}
++
++.mode-toggle:hover:enabled {
++  background: var(--surface-panel-muted);
++}
++
++.mode-toggle-active {
++  border-color: var(--tab-active-border);
++  background: var(--tab-active-bg);
++  color: var(--ink-900);
++}
++
+ .hyperdoc-editor-shell {
+   display: grid;
+   gap: 0.7rem;
+@@ -365,6 +392,16 @@
+   color: #8a6c14;
+ }
+ 
++.hyperdoc-editor-scroll-container {
++  max-height: min(68vh, 780px);
++  overflow: auto;
++  border-radius: 0.75rem;
++}
++
++.hyperdoc-editor-shell-mode-typewriter .hyperdoc-editor-scroll-container {
++  scroll-behavior: smooth;
++}
++
+ .hyperdoc-editor-content {
+   min-height: 280px;
+   margin: 0;
+@@ -382,6 +419,52 @@
+   color: var(--editor-selection-fg);
+ }
+ 
++.hyperdoc-editor-shell-mode-focus .hyperdoc-editor-content {
++  position: relative;
++}
++
++.hyperdoc-editor-shell-mode-focus .hyperdoc-editor-content::after {
++  content: '';
++  position: absolute;
++  inset: 0;
++  pointer-events: none;
++  border-radius: inherit;
++  background: linear-gradient(
++    to bottom,
++    rgba(246, 248, 251, 0.62) 0,
++    rgba(246, 248, 251, 0.62) var(--focus-active-top, 0px),
++    rgba(246, 248, 251, 0) var(--focus-active-top, 0px),
++    rgba(246, 248, 251, 0) calc(var(--focus-active-top, 0px) + var(--focus-active-height, 0px)),
++    rgba(246, 248, 251, 0.62) calc(var(--focus-active-top, 0px) + var(--focus-active-height, 0px)),
++    rgba(246, 248, 251, 0.62) 100%
++  );
++  transition: background 120ms ease;
++}
++
++.hyperdoc-editor-source-actions {
++  display: flex;
++  justify-content: flex-end;
++}
++
++.hyperdoc-editor-source {
++  width: 100%;
++  min-height: 320px;
++  max-height: min(68vh, 780px);
++  border-radius: 0.75rem;
++  border: 1px solid var(--line-300);
++  background: var(--editor-bg);
++  color: var(--ink-900);
++  padding: 0.85rem;
++  line-height: 1.5;
++  resize: vertical;
++  font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
++}
++
++.hyperdoc-editor-source:focus-visible {
++  outline: 2px solid var(--accent-500);
++  outline-offset: 2px;
++}
++
+ .settings-panel {
+   border: 1px solid var(--line-200);
+   border-radius: 1rem;
+@@ -482,6 +565,10 @@
+     width: 100%;
+   }
+ 
++  .mode-toggle-group {
++    width: 100%;
++  }
++
+   .theme-grid {
+     grid-template-columns: 1fr;
+   }
+diff --git a/packages/editor/src/MarkdownEditor.tsx b/packages/editor/src/MarkdownEditor.tsx
+index 6af3ce454644eb88f4e5a3d3752dec2a69380093..b234c83349e25006dc6dd83abe1bc3bddf2bd41b
+--- a/packages/editor/src/MarkdownEditor.tsx
++++ b/packages/editor/src/MarkdownEditor.tsx
+@@ -73,13 +73,22 @@
+ 
+ function getActiveBlockElement(editor: Editor): HTMLElement | null {
+   const contentElement = editor.view.dom as HTMLElement;
+-  const domAtPos = editor.view.domAtPos(editor.state.selection.from);
++  const selection = contentElement.ownerDocument.getSelection();
++
++  let node: Node | null = selection?.anchorNode ?? null;
++  if (!node || !contentElement.contains(node)) {
++    node = contentElement.firstChild;
++  }
++
++  if (!node) {
++    return null;
++  }
+ 
+   let element: HTMLElement | null;
+-  if (domAtPos.node instanceof HTMLElement) {
+-    element = domAtPos.node;
++  if (node instanceof HTMLElement) {
++    element = node;
+   } else {
+-    element = domAtPos.node.parentElement;
++    element = node.parentElement;
+   }
+ 
+   if (!element) {
+@@ -93,26 +102,23 @@
+   return element ?? (contentElement.firstElementChild as HTMLElement | null);
+ }
+ 
+-function clearFocusBlockHighlights(editor: Editor): void {
++function clearFocusMask(editor: Editor): void {
+   const contentElement = editor.view.dom as HTMLElement;
+-  Array.from(contentElement.children).forEach((child) => {
+-    if (child instanceof HTMLElement) {
+-      child.classList.remove('hyperdoc-editor-active-block');
+-    }
+-  });
++  contentElement.style.removeProperty('--focus-active-top');
++  contentElement.style.removeProperty('--focus-active-height');
+ }
+ 
+-function syncFocusBlockHighlight(editor: Editor): void {
++function syncFocusMask(editor: Editor): void {
+   const activeBlock = getActiveBlockElement(editor);
+   const contentElement = editor.view.dom as HTMLElement;
+ 
+-  Array.from(contentElement.children).forEach((child) => {
+-    if (!(child instanceof HTMLElement)) {
+-      return;
+-    }
++  if (!activeBlock) {
++    clearFocusMask(editor);
++    return;
++  }
+ 
+-    child.classList.toggle('hyperdoc-editor-active-block', child === activeBlock);
+-  });
++  contentElement.style.setProperty('--focus-active-top', `${activeBlock.offsetTop}px`);
++  contentElement.style.setProperty('--focus-active-height', `${Math.max(activeBlock.offsetHeight, 28)}px`);
+ }
+ 
+ function centerActiveBlock(editor: Editor): void {
+@@ -159,6 +165,9 @@
+   const [, forceToolbarRefresh] = useReducer((value: number) => value + 1, 0);
+   const platform = useMemo(() => detectEditorPlatform(), []);
+ 
++  modeRef.current = mode;
++  onChangeRef.current = onChange;
++
+   if (currentMarkdownRef.current === null) {
+     currentMarkdownRef.current = markdownToEditorState(markdown);
+   }
+@@ -167,9 +176,9 @@
+     const activeMode = modeRef.current;
+ 
+     if (activeMode === 'focus') {
+-      syncFocusBlockHighlight(editorInstance);
++      syncFocusMask(editorInstance);
+     } else {
+-      clearFocusBlockHighlights(editorInstance);
++      clearFocusMask(editorInstance);
+     }
+ 
+     if (activeMode === 'typewriter') {
+@@ -207,14 +216,6 @@
+   });
+ 
+   useEffect(() => {
+-    modeRef.current = mode;
+-  }, [mode]);
+-
+-  useEffect(() => {
+-    onChangeRef.current = onChange;
+-  }, [onChange]);
+-
+-  useEffect(() => {
+     if (!editor) {
+       return;
+     }
+@@ -286,7 +287,15 @@
+     }
+ 
+     refreshModeDecorations(editor);
++    const frameId = requestAnimationFrame(() => {
++      if (!editor.isDestroyed) {
++        refreshModeDecorations(editor);
++      }
++    });
+     previousModeRef.current = mode;
++    return () => {
++      cancelAnimationFrame(frameId);
++    };
+   }, [editor, mode, refreshModeDecorations]);
+ 
+   useEffect(() => {
+diff --git a/packages/editor/src/index.ts b/packages/editor/src/index.ts
+index c2dccd3e3cfced06ce745bbab3fefb8587cc1831..f80ce1a3526d6f4f7f07bebdf60439b99262ecb7
+--- a/packages/editor/src/index.ts
++++ b/packages/editor/src/index.ts
+@@ -2,7 +2,7 @@
+ export type { EditorCommandId, EditorPlatform, EditorToolbarCommand } from './commands';
+ export { createCoreMarkdownExtensions, coreMarkdownExtensions } from './extensions';
+ export { MarkdownEditor } from './MarkdownEditor';
+-export type { MarkdownEditorProps } from './MarkdownEditor';
++export type { MarkdownEditorMode, MarkdownEditorProps } from './MarkdownEditor';
+ export {
+   editorStateToMarkdown,
+   hasUnsupportedMarkdownSyntax,
+
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD && git status --porcelain' in /Users/lars/hyperdoc
+ succeeded in 0ms:
+3bb3dc1 chore(ralph): record us-007 progress logs
+ M .ralph/runs/run-20260409-142043-1362-iter-7.log
+
+diff --git a//Users/lars/.agents/skills/skills/dev-browser/tmp/us007-browser-check.ts b//Users/lars/.agents/skills/skills/dev-browser/tmp/us007-browser-check.ts
+index 0d02512554669334f3d947e8e5266d3d5f1f1785..7ced761a35f14d7f02971701dba169fedd158ab4
+--- a//Users/lars/.agents/skills/skills/dev-browser/tmp/us007-browser-check.ts
++++ b//Users/lars/.agents/skills/skills/dev-browser/tmp/us007-browser-check.ts
+@@ -42,38 +42,15 @@
+     if (!(content instanceof HTMLElement)) {
+       return { ok: false, reason: 'editor content missing' };
+     }
+-
+-    const blockChildren = Array.from(content.children).filter(
+-      (child): child is HTMLElement => child instanceof HTMLElement
+-    );
+-
+-    const activeBlock = blockChildren.find((child) =>
+-      child.classList.contains('hyperdoc-editor-active-block')
+-    );
+-
+-    if (!activeBlock) {
+-      return { ok: false, reason: 'focus active block missing' };
+-    }
+-
+-    const comparisonBlock = blockChildren.find((child) => child !== activeBlock);
+-    if (!comparisonBlock) {
+-      return { ok: false, reason: 'need at least two blocks to verify dimming' };
+-    }
+-
+-    const activeOpacity = Number.parseFloat(getComputedStyle(activeBlock).opacity || '1');
+-    const otherOpacity = Number.parseFloat(getComputedStyle(comparisonBlock).opacity || '1');
+-
++    const activeTop = content.style.getPropertyValue('--focus-active-top');
++    const activeHeight = content.style.getPropertyValue('--focus-active-height');
++    const overlay = getComputedStyle(content, '::after').backgroundImage;
++    const parsedHeight = Number.parseFloat(activeHeight);
+     return {
+-      ok: activeOpacity > otherOpacity,
+-      activeOpacity,
+-      otherOpacity,
+-      activeTag: activeBlock.tagName,
+-      activeClass: activeBlock.className,
+-      allChildren: blockChildren.map((child) => ({
+-        tag: child.tagName,
+-        className: child.className,
+-        opacity: getComputedStyle(child).opacity
+-      }))
++      ok: overlay.includes('gradient') && Number.isFinite(parsedHeight) && parsedHeight > 0,
++      activeTop,
++      activeHeight,
++      overlay
+     };
+   });
+ 
+diff --git a/apps/app-shell/src/App.tsx b/apps/app-shell/src/App.tsx
+index 83d6b0d28688361587f4e0eb1b14d8a0a7dcff38..4bfaf7ad10eab23a97b6766305030bc073a2356d
+--- a/apps/app-shell/src/App.tsx
++++ b/apps/app-shell/src/App.tsx
+@@ -10,6 +10,11 @@
+ import { SidebarFileTree } from './components/SidebarFileTree';
+ import { StatusBar } from './components/StatusBar';
+ import { TabBar } from './components/TabBar';
++import {
++  EDITOR_MODE_LABELS,
++  EDITOR_MODE_OPTIONS,
++  resolveEditorModePreference
++} from './editorModes';
+ import { gitClient, isNonGitError, RepoInfo, RepoStatusResponse } from './gitClient';
+ 
+ type Route =
+@@ -53,9 +58,11 @@
+ }
+ 
+ type RepoThemeOverrides = Record<string, string>;
++type RepoEditorModeOverrides = Record<string, string>;
+ 
+ const REPO_REGISTRY_KEY = 'hyperdoc.repo-registry.v1';
+ const REPO_THEME_OVERRIDES_KEY = 'hyperdoc.repo-theme-overrides.v1';
++const REPO_EDITOR_MODE_OVERRIDES_KEY = 'hyperdoc.repo-editor-mode-overrides.v1';
+ 
+ const DEFAULT_AUTO_COMMIT_CONFIG = {
+   enabled: false,
+@@ -216,6 +223,45 @@
+   window.localStorage.setItem(REPO_THEME_OVERRIDES_KEY, JSON.stringify(overrides));
+ }
+ 
++function readRepoEditorModeOverrides(): RepoEditorModeOverrides {
++  if (typeof window === 'undefined') {
++    return {};
++  }
++
++  try {
++    const raw = window.localStorage.getItem(REPO_EDITOR_MODE_OVERRIDES_KEY);
++    if (!raw) {
++      return {};
++    }
++
++    const parsed = JSON.parse(raw) as Record<string, unknown>;
++    if (!parsed || typeof parsed !== 'object') {
++      return {};
++    }
++
++    const sanitizedOverrides: RepoEditorModeOverrides = {};
++    Object.entries(parsed).forEach(([repoId, mode]) => {
++      if (typeof repoId !== 'string') {
++        return;
++      }
++
++      sanitizedOverrides[repoId] = String(mode);
++    });
++
++    return sanitizedOverrides;
++  } catch {
++    return {};
++  }
++}
++
++function writeRepoEditorModeOverrides(overrides: RepoEditorModeOverrides): void {
++  if (typeof window === 'undefined') {
++    return;
++  }
++
++  window.localStorage.setItem(REPO_EDITOR_MODE_OVERRIDES_KEY, JSON.stringify(overrides));
++}
++
+ function readSystemDarkPreference(): boolean {
+   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+     return false;
+@@ -341,6 +387,9 @@
+   const [repoThemeOverrides, setRepoThemeOverrides] = useState<RepoThemeOverrides>(
+     readRepoThemeOverrides
+   );
++  const [repoEditorModeOverrides, setRepoEditorModeOverrides] = useState<RepoEditorModeOverrides>(
++    readRepoEditorModeOverrides
++  );
+   const [prefersDarkMode, setPrefersDarkMode] = useState(readSystemDarkPreference);
+   const [themePreviewKey, setThemePreviewKey] = useState<string | null>(null);
+ 
+@@ -371,6 +420,12 @@
+ 
+   const systemThemeKey = useMemo(() => getDefaultThemeKey(prefersDarkMode), [prefersDarkMode]);
+   const activeRepoThemeOverride = activeRepo ? repoThemeOverrides[activeRepo.id] ?? null : null;
++  const activeRepoEditorModeRaw = activeRepo ? repoEditorModeOverrides[activeRepo.id] : undefined;
++  const activeEditorModePreference = useMemo(
++    () => resolveEditorModePreference(activeRepoEditorModeRaw),
++    [activeRepoEditorModeRaw]
++  );
++  const activeEditorMode = activeEditorModePreference.mode;
+   const themeKeyToApply = themePreviewKey ?? activeRepoThemeOverride ?? systemThemeKey;
+   const activeTheme =
+     getThemeByKey(themeKeyToApply) ?? getThemeByKey(SAFE_DEFAULT_THEME_KEY) ?? THEMES[0];
+@@ -839,6 +894,50 @@
+     setLastAction(`Theme reset to system default (${resolvedSystemTheme?.name ?? systemThemeKey})`);
+   }, [activeRepo, systemThemeKey]);
+ 
++  const handleSelectEditorMode = useCallback(
++    (mode: (typeof EDITOR_MODE_OPTIONS)[number]['value']) => {
++      if (!activeRepo) {
++        return;
++      }
++
++      setRepoEditorModeOverrides((currentOverrides) => {
++        const nextOverrides = {
++          ...currentOverrides,
++          [activeRepo.id]: mode
++        };
++        writeRepoEditorModeOverrides(nextOverrides);
++        return nextOverrides;
++      });
++
++      setLastAction(`Editor mode set to ${EDITOR_MODE_LABELS[mode]}`);
++    },
++    [activeRepo]
++  );
++
++  const handleEditorMarkdownChange = useCallback(
++    (markdown: string) => {
++      if (!activeFilePath) {
++        return;
++      }
++
++      setTabs((currentTabs) => {
++        const currentTab = currentTabs[activeFilePath];
++        if (!currentTab || currentTab.markdown === markdown) {
++          return currentTabs;
++        }
++
++        return {
++          ...currentTabs,
++          [activeFilePath]: {
++            ...currentTab,
++            markdown
++          }
++        };
++      });
++    },
++    [activeFilePath]
++  );
++
+   const handleSave = useCallback(
+     async (markdown: string) => {
+       if (!activeRepo || !activeFilePath) {
+@@ -1101,6 +1200,38 @@
+               Use system default
+             </button>
+           </div>
++
++          <h2>Editing Mode</h2>
++          <p>Choose the default editing workflow for this repository.</p>
++
++          {activeEditorModePreference.invalidValue ? (
++            <p className="panel-state panel-state-error">
++              Unsupported persisted editing mode value <code>{activeEditorModePreference.invalidValue}</code>{' '}
++              was found. Hyperdoc defaulted to <strong>Visual</strong>.
++            </p>
++          ) : null}
++
++          <div className="mode-toggle-group" role="radiogroup" aria-label="Repository editing mode">
++            {EDITOR_MODE_OPTIONS.map((modeOption) => {
++              const selected = activeEditorMode === modeOption.value;
++              return (
++                <button
++                  key={modeOption.value}
++                  type="button"
++                  className={selected ? 'mode-toggle mode-toggle-active' : 'mode-toggle'}
++                  aria-pressed={selected}
++                  onClick={() => handleSelectEditorMode(modeOption.value)}
++                  title={modeOption.description}
++                >
++                  {modeOption.label}
++                </button>
++              );
++            })}
++          </div>
++
++          <p className="panel-state">
++            Active mode: <strong>{EDITOR_MODE_LABELS[activeEditorMode]}</strong>
++          </p>
+         </section>
+       </main>
+     );
+@@ -1125,8 +1256,26 @@
+           <h1>{activeRepo.label}</h1>
+           <p>{activeRepo.rootPath}</p>
+           <p>Theme: {activeTheme.name}</p>
++          <p>Editor mode: {EDITOR_MODE_LABELS[activeEditorMode]}</p>
+         </div>
+         <div className="workspace-header-actions">
++          <div className="mode-toggle-group" role="radiogroup" aria-label="Workspace editing mode">
++            {EDITOR_MODE_OPTIONS.map((modeOption) => {
++              const selected = activeEditorMode === modeOption.value;
++              return (
++                <button
++                  key={modeOption.value}
++                  type="button"
++                  className={selected ? 'mode-toggle mode-toggle-active' : 'mode-toggle'}
++                  aria-pressed={selected}
++                  onClick={() => handleSelectEditorMode(modeOption.value)}
++                  title={modeOption.description}
++                >
++                  {modeOption.label}
++                </button>
++              );
++            })}
++          </div>
+           <button type="button" className="button-secondary" onClick={handleOpenSettings}>
+             Theme settings
+           </button>
+@@ -1150,9 +1299,11 @@
+           <EditorPane
+             filePath={activeFilePath}
+             markdown={activeTab?.markdown ?? ''}
++            mode={activeEditorMode}
+             isLoading={Boolean(activeFilePath) && (activeTab?.isLoading ?? true)}
+             isSaving={activeTab?.isSaving ?? false}
+             errorMessage={activeTab?.errorMessage ?? null}
++            onMarkdownChange={handleEditorMarkdownChange}
+             onSave={handleSave}
+           />
+         </section>
+diff --git a/apps/app-shell/src/components/EditorPane.tsx b/apps/app-shell/src/components/EditorPane.tsx
+index 272728f9eb10bbe4ffdbd10496e5ce7c531489d0..667e333eacd5b57bfbb4d6f84126897041e072be
+--- a/apps/app-shell/src/components/EditorPane.tsx
++++ b/apps/app-shell/src/components/EditorPane.tsx
+@@ -1,20 +1,24 @@
+-import { MarkdownEditor } from '@hyperdoc/editor';
++import { MarkdownEditor, type MarkdownEditorMode } from '@hyperdoc/editor';
+ 
+ export interface EditorPaneProps {
+   filePath: string | null;
+   markdown: string;
++  mode: MarkdownEditorMode;
+   isLoading: boolean;
+   isSaving: boolean;
+   errorMessage: string | null;
++  onMarkdownChange(markdown: string): void;
+   onSave(markdown: string): void;
+ }
+ 
+ export function EditorPane({
+   filePath,
+   markdown,
++  mode,
+   isLoading,
+   isSaving,
+   errorMessage,
++  onMarkdownChange,
+   onSave
+ }: EditorPaneProps) {
+   if (isLoading) {
+@@ -46,7 +50,9 @@
+ 
+       <MarkdownEditor
+         markdown={markdown}
++        mode={mode}
+         saveLabel={isSaving ? 'Saving...' : 'Save'}
++        onChange={onMarkdownChange}
+         onSave={onSave}
+       />
+     </section>
+diff --git a/apps/app-shell/src/styles.css b/apps/app-shell/src/styles.css
+index 798142ee5671a61e1d5f283814e607486a2b6715..67339d85effc9b95d936c03a9e30b347157fa13b
+--- a/apps/app-shell/src/styles.css
++++ b/apps/app-shell/src/styles.css
+@@ -204,6 +204,7 @@
+   display: flex;
+   gap: 0.55rem;
+   flex-wrap: wrap;
++  align-items: center;
+ }
+ 
+ .workspace-header p {
+@@ -325,6 +326,32 @@
+   font-weight: 650;
+ }
+ 
++.mode-toggle-group {
++  display: inline-flex;
++  flex-wrap: wrap;
++  gap: 0.35rem;
++}
++
++.mode-toggle {
++  background: var(--surface-panel-strong);
++  color: var(--ink-700);
++  border: 1px solid var(--line-300);
++  border-radius: 999px;
++  padding: 0.38rem 0.75rem;
++  font-size: 0.82rem;
++  font-weight: 600;
++}
++
++.mode-toggle:hover:enabled {
++  background: var(--surface-panel-muted);
++}
++
++.mode-toggle-active {
++  border-color: var(--tab-active-border);
++  background: var(--tab-active-bg);
++  color: var(--ink-900);
++}
++
+ .hyperdoc-editor-shell {
+   display: grid;
+   gap: 0.7rem;
+@@ -365,6 +392,16 @@
+   color: #8a6c14;
+ }
+ 
++.hyperdoc-editor-scroll-container {
++  max-height: min(68vh, 780px);
++  overflow: auto;
++  border-radius: 0.75rem;
++}
++
++.hyperdoc-editor-shell-mode-typewriter .hyperdoc-editor-scroll-container {
++  scroll-behavior: smooth;
++}
++
+ .hyperdoc-editor-content {
+   min-height: 280px;
+   margin: 0;
+@@ -382,6 +419,52 @@
+   color: var(--editor-selection-fg);
+ }
+ 
++.hyperdoc-editor-shell-mode-focus .hyperdoc-editor-content {
++  position: relative;
++}
++
++.hyperdoc-editor-shell-mode-focus .hyperdoc-editor-content::after {
++  content: '';
++  position: absolute;
++  inset: 0;
++  pointer-events: none;
++  border-radius: inherit;
++  background: linear-gradient(
++    to bottom,
++    rgba(246, 248, 251, 0.62) 0,
++    rgba(246, 248, 251, 0.62) var(--focus-active-top, 0px),
++    rgba(246, 248, 251, 0) var(--focus-active-top, 0px),
++    rgba(246, 248, 251, 0) calc(var(--focus-active-top, 0px) + var(--focus-active-height, 0px)),
++    rgba(246, 248, 251, 0.62) calc(var(--focus-active-top, 0px) + var(--focus-active-height, 0px)),
++    rgba(246, 248, 251, 0.62) 100%
++  );
++  transition: background 120ms ease;
++}
++
++.hyperdoc-editor-source-actions {
++  display: flex;
++  justify-content: flex-end;
++}
++
++.hyperdoc-editor-source {
++  width: 100%;
++  min-height: 320px;
++  max-height: min(68vh, 780px);
++  border-radius: 0.75rem;
++  border: 1px solid var(--line-300);
++  background: var(--editor-bg);
++  color: var(--ink-900);
++  padding: 0.85rem;
++  line-height: 1.5;
++  resize: vertical;
++  font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
++}
++
++.hyperdoc-editor-source:focus-visible {
++  outline: 2px solid var(--accent-500);
++  outline-offset: 2px;
++}
++
+ .settings-panel {
+   border: 1px solid var(--line-200);
+   border-radius: 1rem;
+@@ -482,6 +565,10 @@
+     width: 100%;
+   }
+ 
++  .mode-toggle-group {
++    width: 100%;
++  }
++
+   .theme-grid {
+     grid-template-columns: 1fr;
+   }
+diff --git a/packages/editor/src/MarkdownEditor.tsx b/packages/editor/src/MarkdownEditor.tsx
+index 6af3ce454644eb88f4e5a3d3752dec2a69380093..b234c83349e25006dc6dd83abe1bc3bddf2bd41b
+--- a/packages/editor/src/MarkdownEditor.tsx
++++ b/packages/editor/src/MarkdownEditor.tsx
+@@ -73,13 +73,22 @@
+ 
+ function getActiveBlockElement(editor: Editor): HTMLElement | null {
+   const contentElement = editor.view.dom as HTMLElement;
+-  const domAtPos = editor.view.domAtPos(editor.state.selection.from);
++  const selection = contentElement.ownerDocument.getSelection();
++
++  let node: Node | null = selection?.anchorNode ?? null;
++  if (!node || !contentElement.contains(node)) {
++    node = contentElement.firstChild;
++  }
++
++  if (!node) {
++    return null;
++  }
+ 
+   let element: HTMLElement | null;
+-  if (domAtPos.node instanceof HTMLElement) {
+-    element = domAtPos.node;
++  if (node instanceof HTMLElement) {
++    element = node;
+   } else {
+-    element = domAtPos.node.parentElement;
++    element = node.parentElement;
+   }
+ 
+   if (!element) {
+@@ -93,26 +102,23 @@
+   return element ?? (contentElement.firstElementChild as HTMLElement | null);
+ }
+ 
+-function clearFocusBlockHighlights(editor: Editor): void {
++function clearFocusMask(editor: Editor): void {
+   const contentElement = editor.view.dom as HTMLElement;
+-  Array.from(contentElement.children).forEach((child) => {
+-    if (child instanceof HTMLElement) {
+-      child.classList.remove('hyperdoc-editor-active-block');
+-    }
+-  });
++  contentElement.style.removeProperty('--focus-active-top');
++  contentElement.style.removeProperty('--focus-active-height');
+ }
+ 
+-function syncFocusBlockHighlight(editor: Editor): void {
++function syncFocusMask(editor: Editor): void {
+   const activeBlock = getActiveBlockElement(editor);
+   const contentElement = editor.view.dom as HTMLElement;
+ 
+-  Array.from(contentElement.children).forEach((child) => {
+-    if (!(child instanceof HTMLElement)) {
+-      return;
+-    }
++  if (!activeBlock) {
++    clearFocusMask(editor);
++    return;
++  }
+ 
+-    child.classList.toggle('hyperdoc-editor-active-block', child === activeBlock);
+-  });
++  contentElement.style.setProperty('--focus-active-top', `${activeBlock.offsetTop}px`);
++  contentElement.style.setProperty('--focus-active-height', `${Math.max(activeBlock.offsetHeight, 28)}px`);
+ }
+ 
+ function centerActiveBlock(editor: Editor): void {
+@@ -159,6 +165,9 @@
+   const [, forceToolbarRefresh] = useReducer((value: number) => value + 1, 0);
+   const platform = useMemo(() => detectEditorPlatform(), []);
+ 
++  modeRef.current = mode;
++  onChangeRef.current = onChange;
++
+   if (currentMarkdownRef.current === null) {
+     currentMarkdownRef.current = markdownToEditorState(markdown);
+   }
+@@ -167,9 +176,9 @@
+     const activeMode = modeRef.current;
+ 
+     if (activeMode === 'focus') {
+-      syncFocusBlockHighlight(editorInstance);
++      syncFocusMask(editorInstance);
+     } else {
+-      clearFocusBlockHighlights(editorInstance);
++      clearFocusMask(editorInstance);
+     }
+ 
+     if (activeMode === 'typewriter') {
+@@ -207,14 +216,6 @@
+   });
+ 
+   useEffect(() => {
+-    modeRef.current = mode;
+-  }, [mode]);
+-
+-  useEffect(() => {
+-    onChangeRef.current = onChange;
+-  }, [onChange]);
+-
+-  useEffect(() => {
+     if (!editor) {
+       return;
+     }
+@@ -286,7 +287,15 @@
+     }
+ 
+     refreshModeDecorations(editor);
++    const frameId = requestAnimationFrame(() => {
++      if (!editor.isDestroyed) {
++        refreshModeDecorations(editor);
++      }
++    });
+     previousModeRef.current = mode;
++    return () => {
++      cancelAnimationFrame(frameId);
++    };
+   }, [editor, mode, refreshModeDecorations]);
+ 
+   useEffect(() => {
+diff --git a/packages/editor/src/index.ts b/packages/editor/src/index.ts
+index c2dccd3e3cfced06ce745bbab3fefb8587cc1831..f80ce1a3526d6f4f7f07bebdf60439b99262ecb7
+--- a/packages/editor/src/index.ts
++++ b/packages/editor/src/index.ts
+@@ -2,7 +2,7 @@
+ export type { EditorCommandId, EditorPlatform, EditorToolbarCommand } from './commands';
+ export { createCoreMarkdownExtensions, coreMarkdownExtensions } from './extensions';
+ export { MarkdownEditor } from './MarkdownEditor';
+-export type { MarkdownEditorProps } from './MarkdownEditor';
++export type { MarkdownEditorMode, MarkdownEditorProps } from './MarkdownEditor';
+ export {
+   editorStateToMarkdown,
+   hasUnsupportedMarkdownSyntax,
+
