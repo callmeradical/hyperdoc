@@ -539,3 +539,68 @@ Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-10.m
   - Useful context
   - Browser automation confirmed the acceptance-critical negative case: unsupported `.exe` drops surface a clear message and do not add new image nodes.
 ---
+## [2026-04-09 17:23:14 EDT] - US-011: Add Mermaid, front matter, and table editing enhancements
+Thread: 
+Run: 20260409-142043-1362 (iteration 11)
+Run log: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-11.log
+Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-11.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: f4f5df7 feat(editor): add mermaid frontmatter and table controls
+- Post-commit status: clean
+- Verification:
+  - Command: `npm run lint` -> PASS
+  - Command: `npm run typecheck` -> PASS
+  - Command: `npm run test:unit` -> PASS
+  - Command: `npm run test:integration` -> PASS
+  - Command: `npm run test:e2e` -> PASS
+  - Command: `cargo test` -> PASS
+  - Command: `cargo clippy -- -D warnings` -> PASS
+  - Command: `npm run build` -> PASS
+  - Command: `npm run build:desktop` -> PASS
+  - Command: `npm run test:installers` -> PASS
+  - Command: `HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev` -> PASS
+  - Command: `dev-browser verification` (front matter+mermaid render, table row/column add/remove, column reorder via keyboard, malformed front matter + invalid mermaid recoverable fallback) -> PASS
+- Files changed:
+  - .agents/tasks/prd-hyperdoc-editor.json
+  - .ralph/.tmp/prompt-20260409-142043-1362-11.md
+  - .ralph/.tmp/story-20260409-142043-1362-11.json
+  - .ralph/.tmp/story-20260409-142043-1362-11.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260409-142043-1362-iter-10.log
+  - .ralph/runs/run-20260409-142043-1362-iter-10.md
+  - .ralph/runs/run-20260409-142043-1362-iter-11.log
+  - README.md
+  - apps/app-shell/src/styles.css
+  - package-lock.json
+  - packages/editor/package.json
+  - packages/editor/src/MarkdownEditor.tsx
+  - packages/editor/src/advanced-structures.int.test.ts
+  - packages/editor/src/editor.unit.test.ts
+  - packages/editor/src/markdown.ts
+  - packages/editor/src/plugins.int.test.ts
+  - packages/editor/src/plugins.ts
+  - packages/plugin-frontmatter/package.json
+  - packages/plugin-frontmatter/src/index.ts
+  - packages/plugin-frontmatter/src/js-yaml.d.ts
+  - packages/plugin-frontmatter/src/plugin-frontmatter.unit.test.ts
+  - packages/plugin-mermaid/package.json
+  - packages/plugin-mermaid/src/index.ts
+  - packages/plugin-mermaid/src/plugin-mermaid.unit.test.ts
+- What was implemented
+  - Added first-party `@hyperdoc/plugin-frontmatter` and `@hyperdoc/plugin-mermaid` packages and registered both through the editor plugin registry.
+  - Integrated markdown parse/serialize paths for YAML front matter and mermaid fences while preserving raw markdown compatibility.
+  - Added recoverable parse behavior: malformed front matter and invalid mermaid syntax return parse errors and preserve raw source fallback.
+  - Added table editing controls (add/remove row/column, move column left/right) with keyboard-accessible actions and selection preservation.
+  - Added integration/unit coverage for the positive example (front matter + mermaid + table edits roundtrip) and negative malformed-content behavior.
+  - Updated docs with dependency/runtime notes including `npm install mermaid js-yaml` and mermaid lazy runtime loading/security configuration.
+  - Browser-validated the new UI controls and negative fallback behavior; screenshots captured under dev-browser tmp output.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Keeping mermaid rendering lazy-loaded in the node view avoids startup overhead while preserving deterministic markdown roundtrip through explicit turndown/markdown-it rules.
+  - Gotchas encountered
+  - Table command invocation from external UI controls needs explicit selection restore to keep keyboard and click actions reliable when focus leaves the editor.
+  - Useful context
+  - Front matter should be parsed only at top-of-document and treated as recoverable metadata; when invalid, preserving raw text with surfaced parse diagnostics prevents destructive editing.
+---
