@@ -477,3 +477,65 @@ Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-9.md
   - Useful context
   - KaTeX CSS must be imported once at app entry for rendered math nodes; without it, output appears unstyled despite correct plugin behavior.
 ---
+## [2026-04-09 16:54:00 EDT] - US-010: Ship emoji plugin and image paste/drag-drop flows
+Thread: 
+Run: 20260409-142043-1362 (iteration 10)
+Run log: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-10.log
+Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-10.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 8977447 feat(editor): add emoji and image insert flows
+- Post-commit status: clean
+- Verification:
+  - Command: `npm run lint` -> PASS
+  - Command: `npm run typecheck` -> PASS
+  - Command: `npm run test:unit` -> PASS
+  - Command: `npm run test:integration` -> PASS
+  - Command: `npm run test:e2e` -> PASS
+  - Command: `cargo test` -> PASS
+  - Command: `cargo clippy -- -D warnings` -> PASS
+  - Command: `npm run build` -> PASS
+  - Command: `npm run build:desktop` -> PASS
+  - Command: `npm run test:installers` -> PASS
+  - Command: `HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev` -> PASS
+  - Command: `dev-browser automation` (emoji picker insertion, image drop insert path, unsupported `.exe` rejection, screenshot) -> PASS
+- Files changed:
+  - README.md
+  - apps/app-shell/src/App.tsx
+  - apps/app-shell/src/components/EditorPane.tsx
+  - apps/app-shell/src/gitClient.ts
+  - apps/app-shell/src/mediaAssets.ts
+  - apps/app-shell/src/mediaAssets.unit.test.ts
+  - apps/app-shell/src/styles.css
+  - apps/desktop/src-tauri/src/git_layer.rs
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/tests/git_layer_int.rs
+  - packages/editor/package.json
+  - packages/editor/src/MarkdownEditor.tsx
+  - packages/editor/src/index.ts
+  - packages/editor/src/plugins.ts
+  - packages/editor/src/plugins.int.test.ts
+  - packages/plugin-emoji/package.json
+  - packages/plugin-emoji/src/index.ts
+  - packages/plugin-emoji/src/plugin-emoji.unit.test.ts
+  - package-lock.json
+  - .ralph/runs/us010-browser-verification.png
+  - .ralph/activity.log
+- What was implemented
+  - Added first-party `@hyperdoc/plugin-emoji` and registered/activated it through the editor plugin host.
+  - Added `:shortcode` autocomplete suggestions and an inline emoji picker in `MarkdownEditor`, with picker insertion support and keyboard selection handling.
+  - Enabled image paste and drag-drop flows in `MarkdownEditor` through an async app-shell callback.
+  - Implemented deterministic repository asset planning (`.hyperdoc-assets/<doc-stem>/<name>-<hash>.<ext>`) and markdown path insertion.
+  - Added explicit unsupported binary validation messaging for paste/drop (for example `installer.exe`) before any file write.
+  - Added binary file write support across Tauri Rust layer and app-shell git client (`file_write_binary`) to persist image bytes safely.
+  - Added/updated unit, integration, and Rust integration tests for emoji registration/helpers and image asset/binary-write behavior.
+  - Updated README dependency notes to include `plugin-emoji` and clarify no extra packages are required for emoji picker/image handling utilities.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Keeping media path planning in a pure utility module made deterministic-path and validation behavior easy to test independently.
+  - Routing paste/drop through an async callback cleanly separates editor UX from repository persistence concerns.
+  - Gotchas encountered
+  - `InputRule` behavior is difficult to assert via command-based insertion alone in unit tests; validating extension presence plus helper behavior is a more stable test strategy here.
+  - Useful context
+  - Browser automation confirmed the acceptance-critical negative case: unsupported `.exe` drops surface a clear message and do not add new image nodes.
+---
