@@ -652,3 +652,62 @@ Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-12.m
   - Useful context
   - Browser verification in mock mode confirmed the history route component contract and branch controls while Rust integration tests validated actual git semantics.
 ---
+## [2026-04-09 17:58:41 EDT] - US-013: Implement multi-tab editing and repository file tree
+Thread: 
+Run: 20260409-142043-1362 (iteration 13)
+Run log: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-13.log
+Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-13.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: fa4643b feat(workspace): implement multi-tab file navigation
+- Post-commit status: .ralph/runs/run-20260409-142043-1362-iter-13.log, .ralph/progress.md
+- Verification:
+  - Command: `npm run lint` -> PASS
+  - Command: `npm run typecheck` -> PASS
+  - Command: `npm run test:unit` -> PASS
+  - Command: `npm run test:integration` -> PASS
+  - Command: `npm run test:e2e` -> PASS
+  - Command: `cargo test` -> PASS
+  - Command: `cargo clippy -- -D warnings` -> PASS
+  - Command: `npm run build` -> PASS
+  - Command: `npm run build:desktop` -> PASS
+  - Command: `npm run test:installers` -> PASS
+  - Command: `HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev -- --host 127.0.0.1 --port 4173` -> PASS
+  - Command: `dev-browser automation` (lazy tree expansion + icons, open three markdown tabs, tab reorder, dirty indicator, close/reopen restore, cursor/scroll preservation in source mode) -> PASS
+- Files changed:
+  - .agents/tasks/prd-hyperdoc-editor.json
+  - .ralph/.tmp/prompt-20260409-142043-1362-13.md
+  - .ralph/.tmp/story-20260409-142043-1362-13.json
+  - .ralph/.tmp/story-20260409-142043-1362-13.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260409-142043-1362-iter-12.log
+  - .ralph/runs/run-20260409-142043-1362-iter-12.md
+  - .ralph/runs/run-20260409-142043-1362-iter-13.log
+  - apps/app-shell/src/App.tsx
+  - apps/app-shell/src/components/EditorPane.tsx
+  - apps/app-shell/src/components/SidebarFileTree.tsx
+  - apps/app-shell/src/components/TabBar.tsx
+  - apps/app-shell/src/styles.css
+  - apps/app-shell/src/workspaceFileTree.ts
+  - apps/app-shell/src/workspaceFileTree.unit.test.ts
+  - apps/app-shell/src/workspaceTabs.ts
+  - apps/app-shell/src/workspaceTabs.unit.test.ts
+  - packages/editor/src/MarkdownEditor.tsx
+  - packages/editor/src/index.ts
+- What was implemented
+  - Replaced the flat workspace file list with an expandable repository tree that renders directories lazily and displays file-type icons.
+  - Implemented a richer tab model with dirty tracking, close/reopen restore, and left/right reorder controls.
+  - Added editor view-state plumbing (cursor + scroll) between `MarkdownEditor`, `EditorPane`, and `App` to preserve per-tab position on tab switch and reopen.
+  - Added dirty-tab safety for window close: browser `beforeunload` blocking and Tauri `onCloseRequested` flow with save/discard/cancel prompt.
+  - Updated workspace responsive behavior with compact sidebar toggle state and new tab/tree styles.
+  - Added focused unit coverage for tree indexing/lazy visibility and tab state operations.
+  - Browser validation artifacts: `/Users/lars/.agents/skills/skills/dev-browser/tmp/us013-workspace.png`.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Keeping tab/file-tree state transforms in dedicated helper modules (`workspaceTabs`, `workspaceFileTree`) made the App integration simpler and testable under node-only Vitest projects.
+  - Gotchas encountered
+  - Browser automation around source-mode scroll can be sensitive to cursor placement; preserving scroll and cursor together is most stable when the saved selection and viewport are coherent.
+  - Useful context
+  - Preventing focus steal on tab controls (`onMouseDown` preventDefault) reduces unintended editor state churn during tab switches.
+---
