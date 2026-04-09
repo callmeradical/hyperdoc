@@ -52,3 +52,4 @@
 [2026-04-09 15:39:03] US-007 iteration 7 start: reviewing existing editor modes and settings behavior before implementation.
 [2026-04-09 15:44:34] US-007 major code changes complete: added editor mode persistence/UI in app shell and source/typewriter/focus behavior in MarkdownEditor.
 [2026-04-09 15:51:35] US-007 verification complete: all quality gates passed and browser validation passed for source/typewriter/focus modes plus invalid persisted mode fallback notice.
+[2026-04-09 15:52:20] US-007 progress log entry appended with commit, verification matrix, and browser validation artifact path.

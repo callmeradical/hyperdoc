@@ -315,3 +315,51 @@ Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-6.md
   - Useful context
   - App-shell keeps repo-local settings in browser storage today (`hyperdoc.repo-theme-overrides.v1`), keyed by repository id.
 ---
+## [2026-04-09 15:52:03 EDT] - US-007: Add Source, Typewriter, and Focus editing modes
+Thread: 
+Run: 20260409-142043-1362 (iteration 7)
+Run log: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-7.log
+Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-7.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 534179f feat(editor): add source typewriter focus modes
+- Post-commit status: clean
+- Verification:
+  - Command: npm run lint -> PASS
+  - Command: npm run typecheck -> PASS
+  - Command: npm run test:unit -> PASS
+  - Command: npm run test:integration -> PASS
+  - Command: npm run test:e2e -> PASS
+  - Command: cargo test -> PASS
+  - Command: cargo clippy -- -D warnings -> PASS
+  - Command: npm run build -> PASS
+  - Command: npm run build:desktop -> PASS
+  - Command: npm run test:installers -> PASS
+  - Command: HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev -> PASS
+  - Command: dev-browser verification script (Visual -> Source -> Focus save parity, Typewriter centering, invalid persisted mode fallback notice) -> PASS
+- Files changed:
+  - apps/app-shell/src/App.tsx
+  - apps/app-shell/src/components/EditorPane.tsx
+  - apps/app-shell/src/styles.css
+  - apps/app-shell/src/editorModes.ts
+  - apps/app-shell/src/editorModes.unit.test.ts
+  - packages/editor/src/MarkdownEditor.tsx
+  - packages/editor/src/index.ts
+  - .ralph/activity.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260409-142043-1362-iter-7-us007-browser.png
+- What was implemented
+  - Added repository-persisted editing mode preferences with workspace toggles and settings controls for Visual, Source, Typewriter, and Focus modes.
+  - Added unsupported persisted mode handling that safely defaults to Visual and surfaces a visible settings notice.
+  - Implemented Source mode as raw markdown textarea editing with save shortcut support and draft synchronization.
+  - Implemented Typewriter mode active-line centering and Focus mode non-active dimming overlay behavior.
+  - Preserved markdown draft content and cursor continuity while switching modes, including Visual -> Source -> Focus save parity.
+  - Added unit tests for editor mode preference parsing/fallback behavior.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - For ProseMirror surfaces, DOM class mutations on content blocks are brittle; use layout/overlay signals instead of mutating editor-managed node classes.
+  - Gotchas encountered
+  - Source/visual mode switching needs explicit draft synchronization to avoid selection resets from external prop updates.
+  - Useful context
+  - Browser automation against the Vite dev app can validate persisted localStorage settings behavior and capture regression screenshots for run artifacts.
+---
