@@ -412,3 +412,68 @@ Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-8.md
   - Useful context
   - `npm run dev` requires `HYPERDOC_COLLAB_URL`; using `timeout` provides a deterministic startup smoke check in automation.
 ---
+## [2026-04-09 16:38:51 EDT] - US-009: Ship math and code block plugins
+Thread: 
+Run: 20260409-142043-1362 (iteration 9)
+Run log: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-9.log
+Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-9.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: dda3330 feat(plugins): ship math and code block support
+- Post-commit status: `.ralph/runs/run-20260409-142043-1362-iter-9.log` modified after commit due ongoing run logging
+- Verification:
+  - Command: npm run lint -> PASS
+  - Command: npm run typecheck -> PASS
+  - Command: npm run test:unit -> PASS
+  - Command: npm run test:integration -> PASS
+  - Command: npm run test:e2e -> PASS
+  - Command: cargo test -> PASS
+  - Command: cargo clippy -- -D warnings -> PASS
+  - Command: npm run build -> PASS
+  - Command: npm run build:desktop -> PASS
+  - Command: npm run test:installers -> PASS
+  - Command: HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev -> PASS
+  - Command: browser validation (inline/block math, ts fenced code highlight, invalid latex/unknown language error states, markdown source preservation) -> PASS
+- Files changed:
+  - .agents/tasks/prd-hyperdoc-editor.json
+  - README.md
+  - apps/app-shell/src/main.tsx
+  - apps/app-shell/src/styles.css
+  - package-lock.json
+  - packages/editor/package.json
+  - packages/editor/src/extensions.ts
+  - packages/editor/src/index.ts
+  - packages/editor/src/markdown.ts
+  - packages/editor/src/markdown-roundtrip.int.test.ts
+  - packages/editor/src/plugins.ts
+  - packages/editor/src/plugins.int.test.ts
+  - packages/plugin-math/package.json
+  - packages/plugin-math/src/index.ts
+  - packages/plugin-math/src/plugin-math.unit.test.ts
+  - packages/plugin-code-block/package.json
+  - packages/plugin-code-block/src/index.ts
+  - packages/plugin-code-block/src/plugin-code-block.unit.test.ts
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/.tmp/prompt-20260409-142043-1362-9.md
+  - .ralph/.tmp/story-20260409-142043-1362-9.json
+  - .ralph/.tmp/story-20260409-142043-1362-9.md
+  - .ralph/runs/run-20260409-142043-1362-iter-8.log
+  - .ralph/runs/run-20260409-142043-1362-iter-8.md
+  - .ralph/runs/run-20260409-142043-1362-iter-9.log
+  - .ralph/runs/us009-browser-validation.png
+- What was implemented
+  - Added first-party `@hyperdoc/plugin-math` and `@hyperdoc/plugin-code-block` packages and registered/activated both through `@hyperdoc/plugin-host` in the editor.
+  - Added math support for inline (`$...$`) and block (`$$...$$`) LaTeX with KaTeX rendering and non-destructive invalid-LaTeX inline error states that preserve source text.
+  - Added fenced code block language selection and highlighting node-view behavior with non-destructive unknown-language inline error states that preserve source text.
+  - Wired markdown parser/serializer integration for math and ensured code fence language roundtrip is preserved.
+  - Added docs for explicit dependency installation (`npm install katex`, `npm install shiki`) and KaTeX CSS wiring.
+  - Added integration/unit tests for plugin registration, markdown roundtrip example (`$E=mc^2$` + fenced `ts`), and negative error cases.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Registering first-party plugins through the same plugin-host lifecycle used for third-party plugins keeps extension assembly deterministic and testable.
+  - Gotchas encountered
+  - Browser automation via CDP can be flaky; direct Playwright runs against the local dev server are a reliable fallback for required frontend verification.
+  - Useful context
+  - KaTeX CSS must be imported once at app entry for rendered math nodes; without it, output appears unstyled despite correct plugin behavior.
+---
