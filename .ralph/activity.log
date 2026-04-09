@@ -17,3 +17,4 @@
 [2026-04-09 14:33:41] Start US-002 iteration 2: reviewing guardrails, errors, and PRD context
 [2026-04-09 14:37:41] Implemented US-002 core editor package (TipTap config, markdown conversion, fixtures, app-shell wiring)
 [2026-04-09 14:41:20] Completed US-002 verification: full quality gates, dev startup, and browser UI check with screenshot
+[2026-04-09 14:43:34] Updated US-002 progress entry in .ralph/progress.md with commit and verification details
