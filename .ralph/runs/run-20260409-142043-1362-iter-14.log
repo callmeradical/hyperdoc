@@ -113689,3 +113689,1372 @@ index 4e26fc3ae7eaa34b5565a2cf068ca701544b2326..bbe96ef17df91725173629ed85e81df6
 +  });
 +});
 
+exec
+/bin/zsh -lc 'git add -A && git commit -m "chore(progress): log us-014 run results" -m "Record iteration 14 progress entry and activity logs for the completed US-014 story."' in /Users/lars/hyperdoc
+ succeeded in 0ms:
+[main ea4ef89] chore(progress): log us-014 run results
+ 3 files changed, 7225 insertions(+)
+
+diff --git a/apps/app-shell/package.json b/apps/app-shell/package.json
+index 57866102e9f30d6ba26274eb202e520f02be6b38..121a8ad74ead946bf15b6257b2efe519d5af9ace
+--- a/apps/app-shell/package.json
++++ b/apps/app-shell/package.json
+@@ -9,6 +9,8 @@
+     "@hyperdoc/sync": "file:../../packages/sync",
+     "@hyperdoc/themes": "file:../../packages/themes",
+     "@tauri-apps/api": "^2.8.0",
++    "@tiptap/extension-collaboration": "^2.26.3",
++    "@tiptap/extension-collaboration-cursor": "^2.26.3",
+     "@tiptap/pm": "^2.26.3",
+     "@tiptap/react": "^2.26.3",
+     "react": "^18.3.1",
+diff --git a/apps/app-shell/src/App.tsx b/apps/app-shell/src/App.tsx
+index 3cff05f36eb014cac3a0e731cda1a6e984468aa6..6c95dfa70d856cc6a5e35b6f46739308ec9972ef
+--- a/apps/app-shell/src/App.tsx
++++ b/apps/app-shell/src/App.tsx
+@@ -16,6 +16,7 @@
+ import { BranchSwitcher } from './components/BranchSwitcher';
+ import { CommitList } from './components/CommitList';
+ import { DiffViewer } from './components/DiffViewer';
++import { CollaborationSession } from './components/CollaborationSession';
+ import { SidebarFileTree } from './components/SidebarFileTree';
+ import { StatusBar } from './components/StatusBar';
+ import { TabBar } from './components/TabBar';
+@@ -60,6 +61,10 @@
+       kind: 'history';
+       repoId: string;
+       filePath: string;
++    }
++  | {
++      kind: 'collab';
++      roomId: string;
+     };
+ 
+ interface RepoRegistryEntry {
+@@ -119,6 +124,15 @@
+   messageTemplate: 'Auto-save {{file_path}} at {{timestamp}}'
+ };
+ 
++function readCollabEndpoint(): string {
++  const endpoint = (globalThis as { __HYPERDOC_COLLAB_URL__?: unknown }).__HYPERDOC_COLLAB_URL__;
++  if (typeof endpoint === 'string') {
++    return endpoint.trim();
++  }
++
++  return '';
++}
++
+ function initialPathname(): string {
+   if (typeof window === 'undefined') {
+     return '/welcome';
+@@ -156,6 +170,14 @@
+     return { kind: 'welcome' };
+   }
+ 
++  const collabMatch = pathname.match(/^\/collab\/([^/]+)$/);
++  if (collabMatch) {
++    return {
++      kind: 'collab',
++      roomId: decodeRouteSegment(collabMatch[1])
++    };
++  }
++
+   const settingsMatch = pathname.match(/^\/repo\/([^/]+)\/settings$/);
+   if (settingsMatch) {
+     return {
+@@ -204,6 +226,10 @@
+   return `/repo/${encodeURIComponent(repoId)}/history/${encodeFilePath(filePath)}`;
+ }
+ 
++function buildCollabPath(roomId: string): string {
++  return `/collab/${encodeURIComponent(roomId)}`;
++}
++
+ function normalizeInputPath(value: string): string {
+   return value.trim();
+ }
+@@ -492,6 +518,7 @@
+   const [cloneRemoteUrl, setCloneRemoteUrl] = useState('https://example.com/hyperdoc.git');
+   const [cloneDestinationPath, setCloneDestinationPath] = useState('/demo/cloned-hyperdoc');
+   const [managedPath, setManagedPath] = useState('/demo/managed-hyperdoc');
++  const [collabRoomId, setCollabRoomId] = useState('shared-room');
+   const [welcomeBusyAction, setWelcomeBusyAction] = useState<string | null>(null);
+   const [welcomeErrorMessage, setWelcomeErrorMessage] = useState<string | null>(null);
+   const [initPrompt, setInitPrompt] = useState<InitPrompt | null>(null);
+@@ -547,6 +574,7 @@
+   const dirtyTabPaths = useMemo(() => getDirtyTabPaths(tabOrder, tabs), [tabOrder, tabs]);
+ 
+   const systemThemeKey = useMemo(() => getDefaultThemeKey(prefersDarkMode), [prefersDarkMode]);
++  const collabEndpoint = useMemo(() => readCollabEndpoint(), []);
+   const activeRepoThemeOverride = activeRepo ? repoThemeOverrides[activeRepo.id] ?? null : null;
+   const activeRepoEditorModeRaw = activeRepo ? repoEditorModeOverrides[activeRepo.id] : undefined;
+   const activeEditorModePreference = useMemo(
+@@ -1154,6 +1182,22 @@
+     [managedPath, openWorkspaceRepo, seedRepoFiles]
+   );
+ 
++  const handleOpenCollabSession = useCallback(
++    (event: FormEvent<HTMLFormElement>) => {
++      event.preventDefault();
++      setWelcomeErrorMessage(null);
++
++      const normalizedRoomId = collabRoomId.trim();
++      if (!normalizedRoomId) {
++        setWelcomeErrorMessage('Provide a collaboration room id before joining.');
++        return;
++      }
++
++      navigate(buildCollabPath(normalizedRoomId));
++    },
++    [collabRoomId, navigate]
++  );
++
+   const syncTabViewStateFromDom = useCallback((filePath: string | null) => {
+     if (!filePath || typeof document === 'undefined') {
+       return;
+@@ -1299,6 +1343,15 @@
+     navigate(buildHistoryPath(activeRepo.id, activeFilePath));
+   }, [activeFilePath, activeRepo, navigate]);
+ 
++  const handleOpenCollabFromWorkspace = useCallback(() => {
++    if (!activeRepo) {
++      return;
++    }
++
++    const roomId = activeFilePath ? `${activeRepo.id}:${activeFilePath}` : `${activeRepo.id}:workspace`;
++    navigate(buildCollabPath(roomId));
++  }, [activeFilePath, activeRepo, navigate]);
++
+   const handleHistoryCommitSelection = useCallback((commitHash: string) => {
+     setFileHistoryState((current) => ({
+       ...current,
+@@ -1985,6 +2038,22 @@
+               {welcomeBusyAction === 'managed' ? 'Creating...' : 'Create repository'}
+             </button>
+           </form>
++
++          <form className="welcome-card" onSubmit={handleOpenCollabSession}>
++            <h2>Join Collaboration Room</h2>
++            <p>Open a shared live editing session at route <code>/collab/:roomId</code>.</p>
++            <label htmlFor="collab-room-id">Room id</label>
++            <input
++              id="collab-room-id"
++              type="text"
++              value={collabRoomId}
++              onChange={(event) => setCollabRoomId(event.target.value)}
++              placeholder="shared-room"
++            />
++            <button type="submit" className="button-secondary">
++              Open collaboration
++            </button>
++          </form>
+         </section>
+ 
+         {welcomeErrorMessage ? <p className="panel-state panel-state-error">{welcomeErrorMessage}</p> : null}
+@@ -2015,6 +2084,31 @@
+     );
+   }
+ 
++  if (route.kind === 'collab') {
++    if (!collabEndpoint) {
++      return (
++        <main className="welcome-layout">
++          <h1>Collaboration endpoint missing</h1>
++          <p className="panel-state panel-state-error">
++            Missing <code>HYPERDOC_COLLAB_URL</code>. Start dev with{' '}
++            <code>HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev</code>.
++          </p>
++          <button type="button" className="button-secondary" onClick={() => navigate('/welcome', true)}>
++            Return to welcome
++          </button>
++        </main>
++      );
++    }
++
++    return (
++      <CollaborationSession
++        roomId={route.roomId}
++        collabEndpoint={collabEndpoint}
++        onBackToWelcome={() => navigate('/welcome', true)}
++      />
++    );
++  }
++
+   if (!activeRepo) {
+     return (
+       <main className="welcome-layout">
+@@ -2289,6 +2383,9 @@
+           >
+             File history
+           </button>
++          <button type="button" className="button-secondary" onClick={handleOpenCollabFromWorkspace}>
++            Collaborate
++          </button>
+           <button type="button" className="button-secondary" onClick={handleOpenSettings}>
+             Theme settings
+           </button>
+diff --git a/apps/app-shell/src/styles.css b/apps/app-shell/src/styles.css
+index f7415c8041caf9cce57f647ee7e6d8e008376c30..aa5815d6f45c613276a9396c85e73c38dbc782b9
+--- a/apps/app-shell/src/styles.css
++++ b/apps/app-shell/src/styles.css
+@@ -223,6 +223,104 @@
+   grid-template-columns: minmax(0, 1fr);
+ }
+ 
++.collab-shell {
++  min-height: 0;
++  display: grid;
++  grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
++  gap: 0.8rem;
++}
++
++.collab-presence-panel {
++  border: 1px solid var(--line-200);
++  border-radius: 1rem;
++  background: var(--surface-panel);
++  padding: 0.9rem;
++  display: grid;
++  gap: 0.6rem;
++  align-content: start;
++  min-height: 0;
++  overflow: auto;
++}
++
++.collab-editor-panel {
++  border: 1px solid var(--line-200);
++  border-radius: 1rem;
++  background: var(--surface-panel);
++  min-height: 0;
++  overflow: auto;
++  padding: 0.85rem;
++}
++
++.collab-participant-list {
++  list-style: none;
++  margin: 0;
++  padding: 0;
++  display: grid;
++  gap: 0.4rem;
++}
++
++.collab-participant-item {
++  border: 1px solid var(--line-200);
++  border-radius: 0.65rem;
++  background: var(--surface-panel-strong);
++  padding: 0.4rem 0.5rem;
++  display: flex;
++  align-items: center;
++  gap: 0.45rem;
++}
++
++.collab-participant-swatch {
++  width: 0.7rem;
++  height: 0.7rem;
++  border-radius: 999px;
++  flex-shrink: 0;
++}
++
++.collab-save-targets {
++  display: grid;
++  gap: 0.45rem;
++}
++
++.collab-save-targets label {
++  font-size: 0.82rem;
++  color: var(--ink-700);
++  font-weight: 600;
++}
++
++.collab-state-pill {
++  border-radius: 999px;
++  border: 1px solid var(--line-300);
++  background: var(--surface-panel-strong);
++  color: var(--ink-700);
++  padding: 0.3rem 0.65rem;
++  font-size: 0.82rem;
++  font-weight: 650;
++}
++
++.collab-state-connected {
++  border-color: #83d0c1;
++  background: #e9faf4;
++  color: #146355;
++}
++
++.collab-state-connecting {
++  border-color: #c9d8e4;
++  background: #f3f8fc;
++  color: #365167;
++}
++
++.collab-state-reconnecting {
++  border-color: #efd8a2;
++  background: #fff8e6;
++  color: #816112;
++}
++
++.collab-state-offline {
++  border-color: #eab7c1;
++  background: #fff2f5;
++  color: #962439;
++}
++
+ .sidebar-file-tree,
+ .workspace-main {
+   border: 1px solid var(--line-200);
+@@ -553,6 +651,30 @@
+   outline: none;
+ }
+ 
++.collaboration-cursor__caret {
++  border-left: 2px solid var(--collaboration-cursor-color, #0f7a68);
++  border-right: none;
++  margin-left: -1px;
++  margin-right: -1px;
++  pointer-events: none;
++  position: relative;
++}
++
++.collaboration-cursor__label {
++  position: absolute;
++  top: -1.35rem;
++  left: -1px;
++  border-radius: 0.4rem;
++  background: var(--collaboration-cursor-color, #0f7a68);
++  color: #ffffff;
++  font-size: 0.72rem;
++  font-weight: 650;
++  line-height: 1;
++  padding: 0.2rem 0.35rem;
++  white-space: nowrap;
++  user-select: none;
++}
++
+ .hyperdoc-editor-content::selection,
+ .hyperdoc-editor-content *::selection {
+   background: var(--editor-selection-bg);
+@@ -946,6 +1068,10 @@
+   .history-layout {
+     grid-template-columns: minmax(0, 1fr);
+   }
++
++  .collab-shell {
++    grid-template-columns: minmax(0, 1fr);
++  }
+ }
+ 
+ @media (max-width: 760px) {
+diff --git a/apps/app-shell/src/vite-env.d.ts b/apps/app-shell/src/vite-env.d.ts
+index 11f02fe2a0061d6e6e1f271b21da95423b448b32..1de3449af5b7d4aff96290756fbdd41681f3624a
+--- a/apps/app-shell/src/vite-env.d.ts
++++ b/apps/app-shell/src/vite-env.d.ts
+@@ -1 +1,3 @@
+ /// <reference types="vite/client" />
++
++declare const __HYPERDOC_COLLAB_URL__: string;
+diff --git a/apps/app-shell/vite.config.ts b/apps/app-shell/vite.config.ts
+index 0abee07bf4fe89316a843ce57adf86f2f8bfea19..0c07c50f4d14337797ef8dcd4bded2075e108c97
+--- a/apps/app-shell/vite.config.ts
++++ b/apps/app-shell/vite.config.ts
+@@ -3,6 +3,9 @@
+ 
+ export default defineConfig({
+   plugins: [react()],
++  define: {
++    __HYPERDOC_COLLAB_URL__: JSON.stringify(process.env.HYPERDOC_COLLAB_URL ?? '')
++  },
+   root: new URL('.', import.meta.url).pathname,
+   build: {
+     outDir: 'dist',
+diff --git a/packages/editor/src/MarkdownEditor.tsx b/packages/editor/src/MarkdownEditor.tsx
+index eb91c13863a34ef07f3128ecdfa37eef3ee2c2f9..7767491dafdcc705f23c26bcc83899f4d70bcfed
+--- a/packages/editor/src/MarkdownEditor.tsx
++++ b/packages/editor/src/MarkdownEditor.tsx
+@@ -9,7 +9,7 @@
+   useRef,
+   useState
+ } from 'react';
+-import type { Editor } from '@tiptap/core';
++import type { AnyExtension, Editor } from '@tiptap/core';
+ import { TextSelection } from '@tiptap/pm/state';
+ import { CellSelection, moveTableColumn, selectedRect } from '@tiptap/pm/tables';
+ import { EditorContent, useEditor } from '@tiptap/react';
+@@ -53,6 +53,7 @@
+ export interface MarkdownEditorProps {
+   documentKey?: string;
+   markdown: string;
++  extensions?: AnyExtension[];
+   onSave(markdown: string): void;
+   onChange?(markdown: string): void;
+   onViewStateChange?(viewState: MarkdownEditorViewState): void;
+@@ -363,6 +364,7 @@
+ export function MarkdownEditor({
+   documentKey = 'default',
+   markdown,
++  extensions = coreMarkdownExtensions,
+   onSave,
+   onChange,
+   onViewStateChange,
+@@ -625,7 +627,7 @@
+   const pickerSuggestions = useMemo(() => searchEmojiShortcodes(emojiPickerQuery, 24), [emojiPickerQuery]);
+ 
+   const editor = useEditor({
+-    extensions: coreMarkdownExtensions,
++    extensions,
+     content: currentMarkdownRef.current.content,
+     onSelectionUpdate: ({ editor: editorInstance }) => {
+       forceToolbarRefresh();
+diff --git a/packages/editor/src/extensions.ts b/packages/editor/src/extensions.ts
+index bd6235e577e81134303abfffa950a19350fed0b9..f57ee5e74d93fe4205b45048a3b5ac93e71537a3
+--- a/packages/editor/src/extensions.ts
++++ b/packages/editor/src/extensions.ts
+@@ -8,25 +8,39 @@
+ import StarterKit from '@tiptap/starter-kit';
+ import { firstPartyPluginExtensions } from './plugins';
+ 
+-export const coreMarkdownExtensions: AnyExtension[] = [
+-  StarterKit.configure({
+-    codeBlock: false
+-  }),
+-  Link.configure({
+-    openOnClick: false,
+-    autolink: true,
+-    protocols: ['http', 'https', 'mailto']
+-  }),
+-  Image,
+-  Table.configure({
+-    resizable: false
+-  }),
+-  TableRow,
+-  TableHeader,
+-  TableCell,
+-  ...firstPartyPluginExtensions
+-];
++export interface CoreMarkdownExtensionOptions {
++  history?: boolean;
++}
++
++export function createCoreMarkdownExtensions(
++  options: CoreMarkdownExtensionOptions = {}
++): AnyExtension[] {
++  const { history = true } = options;
++  const starterKitConfiguration = history
++    ? {
++        codeBlock: false as const
++      }
++    : {
++        codeBlock: false as const,
++        history: false as const
++      };
+ 
+-export function createCoreMarkdownExtensions(): AnyExtension[] {
+-  return [...coreMarkdownExtensions];
++  return [
++    StarterKit.configure(starterKitConfiguration),
++    Link.configure({
++      openOnClick: false,
++      autolink: true,
++      protocols: ['http', 'https', 'mailto']
++    }),
++    Image,
++    Table.configure({
++      resizable: false
++    }),
++    TableRow,
++    TableHeader,
++    TableCell,
++    ...firstPartyPluginExtensions
++  ];
+ }
++
++export const coreMarkdownExtensions: AnyExtension[] = createCoreMarkdownExtensions();
+diff --git a/packages/editor/src/index.ts b/packages/editor/src/index.ts
+index 10567d98530e11fcac2dd2a5f37dcea68b2d2f8f..779a670ab16abb809616c1643364e91a5fb6faca
+--- a/packages/editor/src/index.ts
++++ b/packages/editor/src/index.ts
+@@ -1,6 +1,7 @@
+ export { executeEditorCommand, dispatchEditorShortcut, getToolbarCommands, getShortcutMapForPlatform, detectEditorPlatform } from './commands';
+ export type { EditorCommandId, EditorPlatform, EditorToolbarCommand } from './commands';
+ export { createCoreMarkdownExtensions, coreMarkdownExtensions } from './extensions';
++export type { CoreMarkdownExtensionOptions } from './extensions';
+ export { firstPartyPluginExtensions, firstPartyPluginHost } from './plugins';
+ export { MarkdownEditor } from './MarkdownEditor';
+ export type {
+diff --git a/packages/sync/package.json b/packages/sync/package.json
+index 8dee2247d795b784422978edf6d14f615ae4480a..37c4e6d74270d00f901b0a77e219719f1cfcc6f0
+--- a/packages/sync/package.json
++++ b/packages/sync/package.json
+@@ -3,6 +3,10 @@
+   "version": "0.1.0",
+   "private": true,
+   "type": "module",
++  "dependencies": {
++    "@hocuspocus/provider": "^2.15.2",
++    "yjs": "^13.6.20"
++  },
+   "main": "src/index.ts",
+   "types": "src/index.ts"
+ }
+diff --git a/packages/sync/src/collaborationRuntime.ts b/packages/sync/src/collaborationRuntime.ts
+index 9cdc11a106f35e3bca2e219ee7df4f403b99194b..79bc26396d25f79bb6653399bf1d952129d8c700
+--- a/packages/sync/src/collaborationRuntime.ts
++++ b/packages/sync/src/collaborationRuntime.ts
+@@ -84,11 +84,11 @@
+     return 'offline';
+   }
+ 
+-  if (snapshot.providerStatus === 'connected' && snapshot.isSynced) {
++  if (snapshot.providerStatus === 'connected') {
+     return 'connected';
+   }
+ 
+-  if (snapshot.hasConnected && snapshot.providerStatus !== 'connected') {
++  if (snapshot.hasConnected) {
+     return 'reconnecting';
+   }
+ 
+@@ -187,15 +187,18 @@
+ 
+     this.isOnline = options.isOnline ?? true;
+ 
+-    this.provider.awareness.setLocalStateField('user', {
+-      name: options.displayName,
+-      color: options.color
+-    });
++    const awareness = this.provider.awareness;
++    if (awareness) {
++      awareness.setLocalStateField('user', {
++        name: options.displayName,
++        color: options.color
++      });
++    }
+ 
+     this.doc.on('update', this.handleDocumentUpdate);
+     this.provider.on('status', this.handleProviderStatus);
+     this.provider.on('synced', this.handleProviderSynced);
+-    this.provider.awareness.on('change', this.handleAwarenessChange);
++    awareness?.on('change', this.handleAwarenessChange);
+ 
+     if (options.observeOnline) {
+       this.unsubscribeOnline = options.observeOnline((isOnline) => {
+@@ -206,7 +209,9 @@
+   }
+ 
+   getSnapshot(): CollaborationRuntimeSnapshot {
+-    const states = Array.from(this.provider.awareness.getStates().entries());
++    const states = this.provider.awareness
++      ? Array.from(this.provider.awareness.getStates().entries())
++      : [];
+     const participants = states
+       .map(([clientId, state]): CollaborationParticipant => {
+         const awarenessState = (state as AwarenessState | null) ?? {};
+@@ -304,7 +309,7 @@
+ 
+     this.listeners.clear();
+     this.doc.off('update', this.handleDocumentUpdate);
+-    this.provider.awareness.off('change', this.handleAwarenessChange);
++    this.provider.awareness?.off('change', this.handleAwarenessChange);
+     this.provider.destroy();
+     this.doc.destroy();
+   }
+diff --git a/packages/sync/src/index.ts b/packages/sync/src/index.ts
+index 9a48448a939a905928e5fe6a6e3110069e0bb17c..8d5bf16a3d212fcf25abce8017ea6e1f10b59194
+--- a/packages/sync/src/index.ts
++++ b/packages/sync/src/index.ts
+@@ -5,3 +5,18 @@
+   }
+   return url.toString();
+ }
++
++export {
++  CollaborationRuntime,
++  OfflineCollaborationQueue,
++  createCollaborationRuntime,
++  resolveCollaborationConnectionState
++} from './collaborationRuntime';
++export type {
++  CollaborationConnectionSnapshot,
++  CollaborationConnectionState,
++  CollaborationParticipant,
++  CollaborationRuntimeOptions,
++  CollaborationRuntimeSnapshot,
++  ProviderConnectionStatus
++} from './collaborationRuntime';
+diff --git a/packages/sync/src/sync.unit.test.ts b/packages/sync/src/sync.unit.test.ts
+index 4e26fc3ae7eaa34b5565a2cf068ca701544b2326..bbe96ef17df91725173629ed85e81df6895d9734
+--- a/packages/sync/src/sync.unit.test.ts
++++ b/packages/sync/src/sync.unit.test.ts
+@@ -1,5 +1,9 @@
+ import { describe, expect, it } from 'vitest';
+-import { resolveCollabEndpoint } from './index';
++import {
++  OfflineCollaborationQueue,
++  resolveCollabEndpoint,
++  resolveCollaborationConnectionState
++} from './index';
+ 
+ describe('resolveCollabEndpoint', () => {
+   it('normalizes a valid websocket url', () => {
+@@ -12,3 +16,77 @@
+     );
+   });
+ });
++
++describe('resolveCollaborationConnectionState', () => {
++  it('reports offline when browser network is unavailable', () => {
++    expect(
++      resolveCollaborationConnectionState({
++        isOnline: false,
++        providerStatus: 'connected',
++        hasConnected: true,
++        isSynced: true
++      })
++    ).toBe('offline');
++  });
++
++  it('reports connected when websocket transport is connected', () => {
++    expect(
++      resolveCollaborationConnectionState({
++        isOnline: true,
++        providerStatus: 'connected',
++        hasConnected: true,
++        isSynced: false
++      })
++    ).toBe('connected');
++  });
++
++  it('reports reconnecting after a drop following prior connection', () => {
++    expect(
++      resolveCollaborationConnectionState({
++        isOnline: true,
++        providerStatus: 'disconnected',
++        hasConnected: true,
++        isSynced: false
++      })
++    ).toBe('reconnecting');
++  });
++
++  it('reports connecting before the first successful connection', () => {
++    expect(
++      resolveCollaborationConnectionState({
++        isOnline: true,
++        providerStatus: 'connecting',
++        hasConnected: false,
++        isSynced: false
++      })
++    ).toBe('connecting');
++  });
++});
++
++describe('OfflineCollaborationQueue', () => {
++  it('queues document updates while disconnected and clears after sync', () => {
++    const queue = new OfflineCollaborationQueue();
++
++    queue.handleProviderStatus('disconnected');
++    queue.handleDocumentUpdate();
++    queue.handleDocumentUpdate();
++
++    expect(queue.getPendingUpdates()).toBe(2);
++    expect(queue.canSerialize()).toBe(false);
++
++    queue.handleProviderStatus('connected');
++    queue.handleSyncedState(true);
++
++    expect(queue.getPendingUpdates()).toBe(0);
++    expect(queue.canSerialize()).toBe(true);
++  });
++
++  it('keeps serialization blocked while connected but unsynced', () => {
++    const queue = new OfflineCollaborationQueue();
++
++    queue.handleProviderStatus('connected');
++    queue.handleSyncedState(false);
++
++    expect(queue.canSerialize()).toBe(false);
++  });
++});
+
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/lars/hyperdoc
+ succeeded in 0ms:
+ M .ralph/runs/run-20260409-142043-1362-iter-14.log
+
+diff --git a/apps/app-shell/package.json b/apps/app-shell/package.json
+index 57866102e9f30d6ba26274eb202e520f02be6b38..121a8ad74ead946bf15b6257b2efe519d5af9ace
+--- a/apps/app-shell/package.json
++++ b/apps/app-shell/package.json
+@@ -9,6 +9,8 @@
+     "@hyperdoc/sync": "file:../../packages/sync",
+     "@hyperdoc/themes": "file:../../packages/themes",
+     "@tauri-apps/api": "^2.8.0",
++    "@tiptap/extension-collaboration": "^2.26.3",
++    "@tiptap/extension-collaboration-cursor": "^2.26.3",
+     "@tiptap/pm": "^2.26.3",
+     "@tiptap/react": "^2.26.3",
+     "react": "^18.3.1",
+diff --git a/apps/app-shell/src/App.tsx b/apps/app-shell/src/App.tsx
+index 3cff05f36eb014cac3a0e731cda1a6e984468aa6..6c95dfa70d856cc6a5e35b6f46739308ec9972ef
+--- a/apps/app-shell/src/App.tsx
++++ b/apps/app-shell/src/App.tsx
+@@ -16,6 +16,7 @@
+ import { BranchSwitcher } from './components/BranchSwitcher';
+ import { CommitList } from './components/CommitList';
+ import { DiffViewer } from './components/DiffViewer';
++import { CollaborationSession } from './components/CollaborationSession';
+ import { SidebarFileTree } from './components/SidebarFileTree';
+ import { StatusBar } from './components/StatusBar';
+ import { TabBar } from './components/TabBar';
+@@ -60,6 +61,10 @@
+       kind: 'history';
+       repoId: string;
+       filePath: string;
++    }
++  | {
++      kind: 'collab';
++      roomId: string;
+     };
+ 
+ interface RepoRegistryEntry {
+@@ -119,6 +124,15 @@
+   messageTemplate: 'Auto-save {{file_path}} at {{timestamp}}'
+ };
+ 
++function readCollabEndpoint(): string {
++  const endpoint = (globalThis as { __HYPERDOC_COLLAB_URL__?: unknown }).__HYPERDOC_COLLAB_URL__;
++  if (typeof endpoint === 'string') {
++    return endpoint.trim();
++  }
++
++  return '';
++}
++
+ function initialPathname(): string {
+   if (typeof window === 'undefined') {
+     return '/welcome';
+@@ -156,6 +170,14 @@
+     return { kind: 'welcome' };
+   }
+ 
++  const collabMatch = pathname.match(/^\/collab\/([^/]+)$/);
++  if (collabMatch) {
++    return {
++      kind: 'collab',
++      roomId: decodeRouteSegment(collabMatch[1])
++    };
++  }
++
+   const settingsMatch = pathname.match(/^\/repo\/([^/]+)\/settings$/);
+   if (settingsMatch) {
+     return {
+@@ -204,6 +226,10 @@
+   return `/repo/${encodeURIComponent(repoId)}/history/${encodeFilePath(filePath)}`;
+ }
+ 
++function buildCollabPath(roomId: string): string {
++  return `/collab/${encodeURIComponent(roomId)}`;
++}
++
+ function normalizeInputPath(value: string): string {
+   return value.trim();
+ }
+@@ -492,6 +518,7 @@
+   const [cloneRemoteUrl, setCloneRemoteUrl] = useState('https://example.com/hyperdoc.git');
+   const [cloneDestinationPath, setCloneDestinationPath] = useState('/demo/cloned-hyperdoc');
+   const [managedPath, setManagedPath] = useState('/demo/managed-hyperdoc');
++  const [collabRoomId, setCollabRoomId] = useState('shared-room');
+   const [welcomeBusyAction, setWelcomeBusyAction] = useState<string | null>(null);
+   const [welcomeErrorMessage, setWelcomeErrorMessage] = useState<string | null>(null);
+   const [initPrompt, setInitPrompt] = useState<InitPrompt | null>(null);
+@@ -547,6 +574,7 @@
+   const dirtyTabPaths = useMemo(() => getDirtyTabPaths(tabOrder, tabs), [tabOrder, tabs]);
+ 
+   const systemThemeKey = useMemo(() => getDefaultThemeKey(prefersDarkMode), [prefersDarkMode]);
++  const collabEndpoint = useMemo(() => readCollabEndpoint(), []);
+   const activeRepoThemeOverride = activeRepo ? repoThemeOverrides[activeRepo.id] ?? null : null;
+   const activeRepoEditorModeRaw = activeRepo ? repoEditorModeOverrides[activeRepo.id] : undefined;
+   const activeEditorModePreference = useMemo(
+@@ -1154,6 +1182,22 @@
+     [managedPath, openWorkspaceRepo, seedRepoFiles]
+   );
+ 
++  const handleOpenCollabSession = useCallback(
++    (event: FormEvent<HTMLFormElement>) => {
++      event.preventDefault();
++      setWelcomeErrorMessage(null);
++
++      const normalizedRoomId = collabRoomId.trim();
++      if (!normalizedRoomId) {
++        setWelcomeErrorMessage('Provide a collaboration room id before joining.');
++        return;
++      }
++
++      navigate(buildCollabPath(normalizedRoomId));
++    },
++    [collabRoomId, navigate]
++  );
++
+   const syncTabViewStateFromDom = useCallback((filePath: string | null) => {
+     if (!filePath || typeof document === 'undefined') {
+       return;
+@@ -1299,6 +1343,15 @@
+     navigate(buildHistoryPath(activeRepo.id, activeFilePath));
+   }, [activeFilePath, activeRepo, navigate]);
+ 
++  const handleOpenCollabFromWorkspace = useCallback(() => {
++    if (!activeRepo) {
++      return;
++    }
++
++    const roomId = activeFilePath ? `${activeRepo.id}:${activeFilePath}` : `${activeRepo.id}:workspace`;
++    navigate(buildCollabPath(roomId));
++  }, [activeFilePath, activeRepo, navigate]);
++
+   const handleHistoryCommitSelection = useCallback((commitHash: string) => {
+     setFileHistoryState((current) => ({
+       ...current,
+@@ -1985,6 +2038,22 @@
+               {welcomeBusyAction === 'managed' ? 'Creating...' : 'Create repository'}
+             </button>
+           </form>
++
++          <form className="welcome-card" onSubmit={handleOpenCollabSession}>
++            <h2>Join Collaboration Room</h2>
++            <p>Open a shared live editing session at route <code>/collab/:roomId</code>.</p>
++            <label htmlFor="collab-room-id">Room id</label>
++            <input
++              id="collab-room-id"
++              type="text"
++              value={collabRoomId}
++              onChange={(event) => setCollabRoomId(event.target.value)}
++              placeholder="shared-room"
++            />
++            <button type="submit" className="button-secondary">
++              Open collaboration
++            </button>
++          </form>
+         </section>
+ 
+         {welcomeErrorMessage ? <p className="panel-state panel-state-error">{welcomeErrorMessage}</p> : null}
+@@ -2015,6 +2084,31 @@
+     );
+   }
+ 
++  if (route.kind === 'collab') {
++    if (!collabEndpoint) {
++      return (
++        <main className="welcome-layout">
++          <h1>Collaboration endpoint missing</h1>
++          <p className="panel-state panel-state-error">
++            Missing <code>HYPERDOC_COLLAB_URL</code>. Start dev with{' '}
++            <code>HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev</code>.
++          </p>
++          <button type="button" className="button-secondary" onClick={() => navigate('/welcome', true)}>
++            Return to welcome
++          </button>
++        </main>
++      );
++    }
++
++    return (
++      <CollaborationSession
++        roomId={route.roomId}
++        collabEndpoint={collabEndpoint}
++        onBackToWelcome={() => navigate('/welcome', true)}
++      />
++    );
++  }
++
+   if (!activeRepo) {
+     return (
+       <main className="welcome-layout">
+@@ -2289,6 +2383,9 @@
+           >
+             File history
+           </button>
++          <button type="button" className="button-secondary" onClick={handleOpenCollabFromWorkspace}>
++            Collaborate
++          </button>
+           <button type="button" className="button-secondary" onClick={handleOpenSettings}>
+             Theme settings
+           </button>
+diff --git a/apps/app-shell/src/styles.css b/apps/app-shell/src/styles.css
+index f7415c8041caf9cce57f647ee7e6d8e008376c30..aa5815d6f45c613276a9396c85e73c38dbc782b9
+--- a/apps/app-shell/src/styles.css
++++ b/apps/app-shell/src/styles.css
+@@ -223,6 +223,104 @@
+   grid-template-columns: minmax(0, 1fr);
+ }
+ 
++.collab-shell {
++  min-height: 0;
++  display: grid;
++  grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
++  gap: 0.8rem;
++}
++
++.collab-presence-panel {
++  border: 1px solid var(--line-200);
++  border-radius: 1rem;
++  background: var(--surface-panel);
++  padding: 0.9rem;
++  display: grid;
++  gap: 0.6rem;
++  align-content: start;
++  min-height: 0;
++  overflow: auto;
++}
++
++.collab-editor-panel {
++  border: 1px solid var(--line-200);
++  border-radius: 1rem;
++  background: var(--surface-panel);
++  min-height: 0;
++  overflow: auto;
++  padding: 0.85rem;
++}
++
++.collab-participant-list {
++  list-style: none;
++  margin: 0;
++  padding: 0;
++  display: grid;
++  gap: 0.4rem;
++}
++
++.collab-participant-item {
++  border: 1px solid var(--line-200);
++  border-radius: 0.65rem;
++  background: var(--surface-panel-strong);
++  padding: 0.4rem 0.5rem;
++  display: flex;
++  align-items: center;
++  gap: 0.45rem;
++}
++
++.collab-participant-swatch {
++  width: 0.7rem;
++  height: 0.7rem;
++  border-radius: 999px;
++  flex-shrink: 0;
++}
++
++.collab-save-targets {
++  display: grid;
++  gap: 0.45rem;
++}
++
++.collab-save-targets label {
++  font-size: 0.82rem;
++  color: var(--ink-700);
++  font-weight: 600;
++}
++
++.collab-state-pill {
++  border-radius: 999px;
++  border: 1px solid var(--line-300);
++  background: var(--surface-panel-strong);
++  color: var(--ink-700);
++  padding: 0.3rem 0.65rem;
++  font-size: 0.82rem;
++  font-weight: 650;
++}
++
++.collab-state-connected {
++  border-color: #83d0c1;
++  background: #e9faf4;
++  color: #146355;
++}
++
++.collab-state-connecting {
++  border-color: #c9d8e4;
++  background: #f3f8fc;
++  color: #365167;
++}
++
++.collab-state-reconnecting {
++  border-color: #efd8a2;
++  background: #fff8e6;
++  color: #816112;
++}
++
++.collab-state-offline {
++  border-color: #eab7c1;
++  background: #fff2f5;
++  color: #962439;
++}
++
+ .sidebar-file-tree,
+ .workspace-main {
+   border: 1px solid var(--line-200);
+@@ -553,6 +651,30 @@
+   outline: none;
+ }
+ 
++.collaboration-cursor__caret {
++  border-left: 2px solid var(--collaboration-cursor-color, #0f7a68);
++  border-right: none;
++  margin-left: -1px;
++  margin-right: -1px;
++  pointer-events: none;
++  position: relative;
++}
++
++.collaboration-cursor__label {
++  position: absolute;
++  top: -1.35rem;
++  left: -1px;
++  border-radius: 0.4rem;
++  background: var(--collaboration-cursor-color, #0f7a68);
++  color: #ffffff;
++  font-size: 0.72rem;
++  font-weight: 650;
++  line-height: 1;
++  padding: 0.2rem 0.35rem;
++  white-space: nowrap;
++  user-select: none;
++}
++
+ .hyperdoc-editor-content::selection,
+ .hyperdoc-editor-content *::selection {
+   background: var(--editor-selection-bg);
+@@ -946,6 +1068,10 @@
+   .history-layout {
+     grid-template-columns: minmax(0, 1fr);
+   }
++
++  .collab-shell {
++    grid-template-columns: minmax(0, 1fr);
++  }
+ }
+ 
+ @media (max-width: 760px) {
+diff --git a/apps/app-shell/src/vite-env.d.ts b/apps/app-shell/src/vite-env.d.ts
+index 11f02fe2a0061d6e6e1f271b21da95423b448b32..1de3449af5b7d4aff96290756fbdd41681f3624a
+--- a/apps/app-shell/src/vite-env.d.ts
++++ b/apps/app-shell/src/vite-env.d.ts
+@@ -1 +1,3 @@
+ /// <reference types="vite/client" />
++
++declare const __HYPERDOC_COLLAB_URL__: string;
+diff --git a/apps/app-shell/vite.config.ts b/apps/app-shell/vite.config.ts
+index 0abee07bf4fe89316a843ce57adf86f2f8bfea19..0c07c50f4d14337797ef8dcd4bded2075e108c97
+--- a/apps/app-shell/vite.config.ts
++++ b/apps/app-shell/vite.config.ts
+@@ -3,6 +3,9 @@
+ 
+ export default defineConfig({
+   plugins: [react()],
++  define: {
++    __HYPERDOC_COLLAB_URL__: JSON.stringify(process.env.HYPERDOC_COLLAB_URL ?? '')
++  },
+   root: new URL('.', import.meta.url).pathname,
+   build: {
+     outDir: 'dist',
+diff --git a/packages/editor/src/MarkdownEditor.tsx b/packages/editor/src/MarkdownEditor.tsx
+index eb91c13863a34ef07f3128ecdfa37eef3ee2c2f9..7767491dafdcc705f23c26bcc83899f4d70bcfed
+--- a/packages/editor/src/MarkdownEditor.tsx
++++ b/packages/editor/src/MarkdownEditor.tsx
+@@ -9,7 +9,7 @@
+   useRef,
+   useState
+ } from 'react';
+-import type { Editor } from '@tiptap/core';
++import type { AnyExtension, Editor } from '@tiptap/core';
+ import { TextSelection } from '@tiptap/pm/state';
+ import { CellSelection, moveTableColumn, selectedRect } from '@tiptap/pm/tables';
+ import { EditorContent, useEditor } from '@tiptap/react';
+@@ -53,6 +53,7 @@
+ export interface MarkdownEditorProps {
+   documentKey?: string;
+   markdown: string;
++  extensions?: AnyExtension[];
+   onSave(markdown: string): void;
+   onChange?(markdown: string): void;
+   onViewStateChange?(viewState: MarkdownEditorViewState): void;
+@@ -363,6 +364,7 @@
+ export function MarkdownEditor({
+   documentKey = 'default',
+   markdown,
++  extensions = coreMarkdownExtensions,
+   onSave,
+   onChange,
+   onViewStateChange,
+@@ -625,7 +627,7 @@
+   const pickerSuggestions = useMemo(() => searchEmojiShortcodes(emojiPickerQuery, 24), [emojiPickerQuery]);
+ 
+   const editor = useEditor({
+-    extensions: coreMarkdownExtensions,
++    extensions,
+     content: currentMarkdownRef.current.content,
+     onSelectionUpdate: ({ editor: editorInstance }) => {
+       forceToolbarRefresh();
+diff --git a/packages/editor/src/extensions.ts b/packages/editor/src/extensions.ts
+index bd6235e577e81134303abfffa950a19350fed0b9..f57ee5e74d93fe4205b45048a3b5ac93e71537a3
+--- a/packages/editor/src/extensions.ts
++++ b/packages/editor/src/extensions.ts
+@@ -8,25 +8,39 @@
+ import StarterKit from '@tiptap/starter-kit';
+ import { firstPartyPluginExtensions } from './plugins';
+ 
+-export const coreMarkdownExtensions: AnyExtension[] = [
+-  StarterKit.configure({
+-    codeBlock: false
+-  }),
+-  Link.configure({
+-    openOnClick: false,
+-    autolink: true,
+-    protocols: ['http', 'https', 'mailto']
+-  }),
+-  Image,
+-  Table.configure({
+-    resizable: false
+-  }),
+-  TableRow,
+-  TableHeader,
+-  TableCell,
+-  ...firstPartyPluginExtensions
+-];
++export interface CoreMarkdownExtensionOptions {
++  history?: boolean;
++}
++
++export function createCoreMarkdownExtensions(
++  options: CoreMarkdownExtensionOptions = {}
++): AnyExtension[] {
++  const { history = true } = options;
++  const starterKitConfiguration = history
++    ? {
++        codeBlock: false as const
++      }
++    : {
++        codeBlock: false as const,
++        history: false as const
++      };
+ 
+-export function createCoreMarkdownExtensions(): AnyExtension[] {
+-  return [...coreMarkdownExtensions];
++  return [
++    StarterKit.configure(starterKitConfiguration),
++    Link.configure({
++      openOnClick: false,
++      autolink: true,
++      protocols: ['http', 'https', 'mailto']
++    }),
++    Image,
++    Table.configure({
++      resizable: false
++    }),
++    TableRow,
++    TableHeader,
++    TableCell,
++    ...firstPartyPluginExtensions
++  ];
+ }
++
++export const coreMarkdownExtensions: AnyExtension[] = createCoreMarkdownExtensions();
+diff --git a/packages/editor/src/index.ts b/packages/editor/src/index.ts
+index 10567d98530e11fcac2dd2a5f37dcea68b2d2f8f..779a670ab16abb809616c1643364e91a5fb6faca
+--- a/packages/editor/src/index.ts
++++ b/packages/editor/src/index.ts
+@@ -1,6 +1,7 @@
+ export { executeEditorCommand, dispatchEditorShortcut, getToolbarCommands, getShortcutMapForPlatform, detectEditorPlatform } from './commands';
+ export type { EditorCommandId, EditorPlatform, EditorToolbarCommand } from './commands';
+ export { createCoreMarkdownExtensions, coreMarkdownExtensions } from './extensions';
++export type { CoreMarkdownExtensionOptions } from './extensions';
+ export { firstPartyPluginExtensions, firstPartyPluginHost } from './plugins';
+ export { MarkdownEditor } from './MarkdownEditor';
+ export type {
+diff --git a/packages/sync/package.json b/packages/sync/package.json
+index 8dee2247d795b784422978edf6d14f615ae4480a..37c4e6d74270d00f901b0a77e219719f1cfcc6f0
+--- a/packages/sync/package.json
++++ b/packages/sync/package.json
+@@ -3,6 +3,10 @@
+   "version": "0.1.0",
+   "private": true,
+   "type": "module",
++  "dependencies": {
++    "@hocuspocus/provider": "^2.15.2",
++    "yjs": "^13.6.20"
++  },
+   "main": "src/index.ts",
+   "types": "src/index.ts"
+ }
+diff --git a/packages/sync/src/collaborationRuntime.ts b/packages/sync/src/collaborationRuntime.ts
+index 9cdc11a106f35e3bca2e219ee7df4f403b99194b..79bc26396d25f79bb6653399bf1d952129d8c700
+--- a/packages/sync/src/collaborationRuntime.ts
++++ b/packages/sync/src/collaborationRuntime.ts
+@@ -84,11 +84,11 @@
+     return 'offline';
+   }
+ 
+-  if (snapshot.providerStatus === 'connected' && snapshot.isSynced) {
++  if (snapshot.providerStatus === 'connected') {
+     return 'connected';
+   }
+ 
+-  if (snapshot.hasConnected && snapshot.providerStatus !== 'connected') {
++  if (snapshot.hasConnected) {
+     return 'reconnecting';
+   }
+ 
+@@ -187,15 +187,18 @@
+ 
+     this.isOnline = options.isOnline ?? true;
+ 
+-    this.provider.awareness.setLocalStateField('user', {
+-      name: options.displayName,
+-      color: options.color
+-    });
++    const awareness = this.provider.awareness;
++    if (awareness) {
++      awareness.setLocalStateField('user', {
++        name: options.displayName,
++        color: options.color
++      });
++    }
+ 
+     this.doc.on('update', this.handleDocumentUpdate);
+     this.provider.on('status', this.handleProviderStatus);
+     this.provider.on('synced', this.handleProviderSynced);
+-    this.provider.awareness.on('change', this.handleAwarenessChange);
++    awareness?.on('change', this.handleAwarenessChange);
+ 
+     if (options.observeOnline) {
+       this.unsubscribeOnline = options.observeOnline((isOnline) => {
+@@ -206,7 +209,9 @@
+   }
+ 
+   getSnapshot(): CollaborationRuntimeSnapshot {
+-    const states = Array.from(this.provider.awareness.getStates().entries());
++    const states = this.provider.awareness
++      ? Array.from(this.provider.awareness.getStates().entries())
++      : [];
+     const participants = states
+       .map(([clientId, state]): CollaborationParticipant => {
+         const awarenessState = (state as AwarenessState | null) ?? {};
+@@ -304,7 +309,7 @@
+ 
+     this.listeners.clear();
+     this.doc.off('update', this.handleDocumentUpdate);
+-    this.provider.awareness.off('change', this.handleAwarenessChange);
++    this.provider.awareness?.off('change', this.handleAwarenessChange);
+     this.provider.destroy();
+     this.doc.destroy();
+   }
+diff --git a/packages/sync/src/index.ts b/packages/sync/src/index.ts
+index 9a48448a939a905928e5fe6a6e3110069e0bb17c..8d5bf16a3d212fcf25abce8017ea6e1f10b59194
+--- a/packages/sync/src/index.ts
++++ b/packages/sync/src/index.ts
+@@ -5,3 +5,18 @@
+   }
+   return url.toString();
+ }
++
++export {
++  CollaborationRuntime,
++  OfflineCollaborationQueue,
++  createCollaborationRuntime,
++  resolveCollaborationConnectionState
++} from './collaborationRuntime';
++export type {
++  CollaborationConnectionSnapshot,
++  CollaborationConnectionState,
++  CollaborationParticipant,
++  CollaborationRuntimeOptions,
++  CollaborationRuntimeSnapshot,
++  ProviderConnectionStatus
++} from './collaborationRuntime';
+diff --git a/packages/sync/src/sync.unit.test.ts b/packages/sync/src/sync.unit.test.ts
+index 4e26fc3ae7eaa34b5565a2cf068ca701544b2326..bbe96ef17df91725173629ed85e81df6895d9734
+--- a/packages/sync/src/sync.unit.test.ts
++++ b/packages/sync/src/sync.unit.test.ts
+@@ -1,5 +1,9 @@
+ import { describe, expect, it } from 'vitest';
+-import { resolveCollabEndpoint } from './index';
++import {
++  OfflineCollaborationQueue,
++  resolveCollabEndpoint,
++  resolveCollaborationConnectionState
++} from './index';
+ 
+ describe('resolveCollabEndpoint', () => {
+   it('normalizes a valid websocket url', () => {
+@@ -12,3 +16,77 @@
+     );
+   });
+ });
++
++describe('resolveCollaborationConnectionState', () => {
++  it('reports offline when browser network is unavailable', () => {
++    expect(
++      resolveCollaborationConnectionState({
++        isOnline: false,
++        providerStatus: 'connected',
++        hasConnected: true,
++        isSynced: true
++      })
++    ).toBe('offline');
++  });
++
++  it('reports connected when websocket transport is connected', () => {
++    expect(
++      resolveCollaborationConnectionState({
++        isOnline: true,
++        providerStatus: 'connected',
++        hasConnected: true,
++        isSynced: false
++      })
++    ).toBe('connected');
++  });
++
++  it('reports reconnecting after a drop following prior connection', () => {
++    expect(
++      resolveCollaborationConnectionState({
++        isOnline: true,
++        providerStatus: 'disconnected',
++        hasConnected: true,
++        isSynced: false
++      })
++    ).toBe('reconnecting');
++  });
++
++  it('reports connecting before the first successful connection', () => {
++    expect(
++      resolveCollaborationConnectionState({
++        isOnline: true,
++        providerStatus: 'connecting',
++        hasConnected: false,
++        isSynced: false
++      })
++    ).toBe('connecting');
++  });
++});
++
++describe('OfflineCollaborationQueue', () => {
++  it('queues document updates while disconnected and clears after sync', () => {
++    const queue = new OfflineCollaborationQueue();
++
++    queue.handleProviderStatus('disconnected');
++    queue.handleDocumentUpdate();
++    queue.handleDocumentUpdate();
++
++    expect(queue.getPendingUpdates()).toBe(2);
++    expect(queue.canSerialize()).toBe(false);
++
++    queue.handleProviderStatus('connected');
++    queue.handleSyncedState(true);
++
++    expect(queue.getPendingUpdates()).toBe(0);
++    expect(queue.canSerialize()).toBe(true);
++  });
++
++  it('keeps serialization blocked while connected but unsynced', () => {
++    const queue = new OfflineCollaborationQueue();
++
++    queue.handleProviderStatus('connected');
++    queue.handleSyncedState(false);
++
++    expect(queue.canSerialize()).toBe(false);
++  });
++});
+
