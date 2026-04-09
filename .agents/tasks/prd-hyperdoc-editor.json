@@ -303,7 +303,7 @@
     {
       "id": "US-007",
       "title": "Add Source, Typewriter, and Focus editing modes",
-      "status": "in_progress",
+      "status": "done",
       "dependsOn": [
         "US-004",
         "US-006"
@@ -317,13 +317,13 @@
         "Negative case: unsupported mode value in persisted settings defaults to Visual mode with visible notice in preferences."
       ],
       "startedAt": "2026-04-09T19:38:30.580646+00:00",
-      "completedAt": null,
-      "updatedAt": "2026-04-09T19:38:30.580876+00:00"
+      "completedAt": "2026-04-09T19:53:03.539148+00:00",
+      "updatedAt": "2026-04-09T19:53:03.538983+00:00"
     },
     {
       "id": "US-008",
       "title": "Create plugin registry and extension lifecycle APIs",
-      "status": "open",
+      "status": "in_progress",
       "dependsOn": [
         "US-002"
       ],
@@ -334,7 +334,10 @@
         "Add lifecycle tests covering duplicate registration, activation order, and deactivation rollback.",
         "Example case: test plugin registers one TipTap mark extension and command, then appears in active plugin list.",
         "Negative case: plugin missing required metadata (`name` or `version`) is rejected with typed error and no partial registration."
-      ]
+      ],
+      "startedAt": "2026-04-09T19:53:05.635296+00:00",
+      "completedAt": null,
+      "updatedAt": "2026-04-09T19:53:05.635460+00:00"
     },
     {
       "id": "US-009",

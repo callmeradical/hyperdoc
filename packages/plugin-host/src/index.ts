@@ -1,25 +1,170 @@
+import type { AnyExtension } from '@tiptap/core';
+
+export type PluginHostErrorCode =
+  | 'PLUGIN_NAME_REQUIRED'
+  | 'PLUGIN_VERSION_REQUIRED'
+  | 'PLUGIN_DUPLICATE'
+  | 'PLUGIN_NOT_FOUND'
+  | 'PLUGIN_ALREADY_ACTIVE'
+  | 'PLUGIN_NOT_ACTIVE'
+  | 'PLUGIN_DEACTIVATE_FAILED';
+
+export class PluginHostError extends Error {
+  readonly code: PluginHostErrorCode;
+  readonly pluginName?: string;
+  override readonly cause?: unknown;
+
+  constructor(
+    code: PluginHostErrorCode,
+    message: string,
+    options?: { pluginName?: string; cause?: unknown }
+  ) {
+    super(message);
+    this.code = code;
+    this.pluginName = options?.pluginName;
+    this.cause = options?.cause;
+    this.name = 'PluginHostError';
+  }
+}
+
+export interface HyperdocPluginCommand {
+  name: string;
+  description?: string;
+  execute: () => boolean;
+}
+
+export interface HyperdocPluginLifecycleContext {
+  pluginName: string;
+  plugins: HyperdocPlugin[];
+  activePlugins: HyperdocPlugin[];
+}
+
+/**
+ * Hyperdoc plugins are intentionally editor-scoped.
+ * Allowed: TipTap extensions and editor commands.
+ * Disallowed: app shell/sidebar/menu/toolbar/window mutation.
+ */
 export interface HyperdocPlugin {
   name: string;
   version: string;
+  extensions?: AnyExtension[];
+  commands?: HyperdocPluginCommand[];
+  onActivate?: (context: HyperdocPluginLifecycleContext) => void;
+  onDeactivate?: (context: HyperdocPluginLifecycleContext) => void;
 }
 
 export interface PluginHost {
   register(plugin: HyperdocPlugin): void;
   list(): HyperdocPlugin[];
+  get(name: string): HyperdocPlugin | undefined;
+  activate(name: string): void;
+  deactivate(name: string): void;
+  listActive(): HyperdocPlugin[];
 }
 
 class InMemoryPluginHost implements PluginHost {
   private plugins = new Map<string, HyperdocPlugin>();
+  private activePluginNames: string[] = [];
 
   register(plugin: HyperdocPlugin): void {
+    this.validatePluginMetadata(plugin);
+
     if (this.plugins.has(plugin.name)) {
-      throw new Error(`Plugin already registered: ${plugin.name}`);
+      throw new PluginHostError(
+        'PLUGIN_DUPLICATE',
+        `Plugin already registered: ${plugin.name}`,
+        { pluginName: plugin.name }
+      );
     }
+
     this.plugins.set(plugin.name, plugin);
   }
 
   list(): HyperdocPlugin[] {
     return [...this.plugins.values()];
+  }
+
+  get(name: string): HyperdocPlugin | undefined {
+    return this.plugins.get(name);
+  }
+
+  activate(name: string): void {
+    const plugin = this.requireRegisteredPlugin(name);
+
+    if (this.isActive(name)) {
+      throw new PluginHostError(
+        'PLUGIN_ALREADY_ACTIVE',
+        `Plugin is already active: ${name}`,
+        { pluginName: name }
+      );
+    }
+
+    plugin.onActivate?.(this.createLifecycleContext(name));
+    this.activePluginNames.push(name);
+  }
+
+  deactivate(name: string): void {
+    const plugin = this.requireRegisteredPlugin(name);
+
+    if (!this.isActive(name)) {
+      throw new PluginHostError('PLUGIN_NOT_ACTIVE', `Plugin is not active: ${name}`, {
+        pluginName: name
+      });
+    }
+
+    try {
+      plugin.onDeactivate?.(this.createLifecycleContext(name));
+    } catch (error: unknown) {
+      throw new PluginHostError(
+        'PLUGIN_DEACTIVATE_FAILED',
+        `Failed to deactivate plugin: ${name}`,
+        { pluginName: name, cause: error }
+      );
+    }
+
+    this.activePluginNames = this.activePluginNames.filter(
+      (activePluginName) => activePluginName !== name
+    );
+  }
+
+  listActive(): HyperdocPlugin[] {
+    return this.activePluginNames.map((pluginName) =>
+      this.requireRegisteredPlugin(pluginName)
+    );
+  }
+
+  private createLifecycleContext(pluginName: string): HyperdocPluginLifecycleContext {
+    return {
+      pluginName,
+      plugins: this.list(),
+      activePlugins: this.listActive()
+    };
+  }
+
+  private validatePluginMetadata(plugin: HyperdocPlugin): void {
+    if (!plugin.name.trim()) {
+      throw new PluginHostError('PLUGIN_NAME_REQUIRED', 'Plugin metadata requires a name');
+    }
+
+    if (!plugin.version.trim()) {
+      throw new PluginHostError('PLUGIN_VERSION_REQUIRED', 'Plugin metadata requires a version', {
+        pluginName: plugin.name
+      });
+    }
+  }
+
+  private requireRegisteredPlugin(name: string): HyperdocPlugin {
+    const plugin = this.plugins.get(name);
+    if (!plugin) {
+      throw new PluginHostError('PLUGIN_NOT_FOUND', `Plugin is not registered: ${name}`, {
+        pluginName: name
+      });
+    }
+    return plugin;
+  }
+
+  private isActive(name: string): boolean {
+    return this.activePluginNames.includes(name);
   }
 }
 
