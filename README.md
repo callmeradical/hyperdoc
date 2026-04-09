@@ -23,6 +23,20 @@ npm install react react-dom @tiptap/react @tiptap/pm @tauri-apps/api --workspace
 npm install -D typescript vite vitest @playwright/test eslint @eslint/js @typescript-eslint/parser @typescript-eslint/eslint-plugin @types/react @types/react-dom @types/node @vitejs/plugin-react
 ```
 
+### First-party technical writing plugins (explicit)
+
+Install runtime dependencies for math and highlighted code blocks:
+
+```bash
+npm install katex
+npm install shiki
+```
+
+Asset wiring:
+
+- Import KaTeX styles once in the app entrypoint: `import 'katex/dist/katex.min.css';`.
+- `plugin-math` and `plugin-code-block` are registered through `@hyperdoc/plugin-host` from `@hyperdoc/editor`.
+
 ## Core quality gates
 
 ```bash

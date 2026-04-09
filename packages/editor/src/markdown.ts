@@ -2,6 +2,7 @@ import type { JSONContent } from '@tiptap/core';
 import { generateHTML, generateJSON } from '@tiptap/html';
 import MarkdownIt from 'markdown-it';
 import TurndownService from 'turndown';
+import { installMathMarkdownIt, installMathTurndownRules } from '@hyperdoc/plugin-math';
 import { gfm } from 'turndown-plugin-gfm';
 import { coreMarkdownExtensions } from './extensions';
 
@@ -12,6 +13,7 @@ const markdownParser = new MarkdownIt({
   linkify: true,
   breaks: false
 });
+installMathMarkdownIt(markdownParser);
 
 const markdownSerializer = new TurndownService({
   headingStyle: 'atx',
@@ -21,6 +23,7 @@ const markdownSerializer = new TurndownService({
   strongDelimiter: '**'
 });
 
+installMathTurndownRules(markdownSerializer);
 markdownSerializer.use(gfm);
 
 const unsupportedSyntaxPatterns: RegExp[] = [

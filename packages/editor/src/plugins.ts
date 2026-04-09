@@ -1,0 +1,23 @@
+import type { AnyExtension } from '@tiptap/core';
+import { createCodeBlockPlugin } from '@hyperdoc/plugin-code-block';
+import { createMathPlugin } from '@hyperdoc/plugin-math';
+import { createPluginHost } from '@hyperdoc/plugin-host';
+
+const firstPartyPluginDefinitions = [createMathPlugin(), createCodeBlockPlugin()];
+
+function createFirstPartyPluginHost() {
+  const host = createPluginHost();
+
+  for (const plugin of firstPartyPluginDefinitions) {
+    host.register(plugin);
+    host.activate(plugin.name);
+  }
+
+  return host;
+}
+
+export const firstPartyPluginHost = createFirstPartyPluginHost();
+
+export const firstPartyPluginExtensions: AnyExtension[] = firstPartyPluginHost
+  .listActive()
+  .flatMap((plugin) => plugin.extensions ?? []);

@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@hyperdoc/plugin-code-block": "file:../plugin-code-block",
+    "@hyperdoc/plugin-host": "file:../plugin-host",
+    "@hyperdoc/plugin-math": "file:../plugin-math",
     "@tiptap/core": "^2.26.3",
     "@tiptap/extension-image": "^2.26.3",
     "@tiptap/extension-link": "^2.26.3",

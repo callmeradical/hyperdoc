@@ -12788,3 +12788,789 @@ index 4f02879aaf708bbabc6d90bb48c0cd574e4862c4..36374d52c4016c79c9371d8a1c512e7e
 
 codex
 I’m making a final housekeeping commit for the updated progress/activity/run logs so the run artifacts are recorded and the story run is fully captured.
+exec
+/bin/zsh -lc "git add -A && git commit -m \"chore(ralph): log us-008 progress details\" -m \"Record US-008 run artifacts and progress entry after verification.\\n\\n- append iteration 8 progress summary\\n- record activity log milestones\\n- persist latest iteration run log updates\\n\\nReference: US-008\" && git show -s --format=\"%h %s\" HEAD && git status --porcelain" in /Users/lars/hyperdoc
+ succeeded in 0ms:
+[main d2f808d] chore(ralph): log us-008 progress details
+ 3 files changed, 3086 insertions(+)
+d2f808d chore(ralph): log us-008 progress details
+
+diff --git a/packages/plugin-host/README.md b/packages/plugin-host/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..e1050ad7dbdd2f0724624d07d1f12616725ea692
+--- /dev/null
++++ b/packages/plugin-host/README.md
+@@ -0,0 +1,34 @@
++# @hyperdoc/plugin-host
++
++`@hyperdoc/plugin-host` provides the editor plugin registry and lifecycle APIs.
++
++## Lifecycle API
++
++- `register(plugin)`: add a plugin to the registry after metadata validation.
++- `list()`: list all registered plugins in registration order.
++- `get(name)`: get a registered plugin by name.
++- `activate(name)`: activate a registered plugin.
++- `deactivate(name)`: deactivate an active plugin.
++- `listActive()`: list active plugins in activation order.
++
++## Plugin Contract
++
++Plugins implement `HyperdocPlugin` with required metadata:
++
++- `name` (required)
++- `version` (required)
++
++Optional editor extension points:
++
++- `extensions`: TipTap extensions such as marks, nodes, and behaviors.
++- `commands`: editor commands exposed by the plugin.
++- `onActivate` / `onDeactivate`: lifecycle hooks for setup and teardown.
++
++## Plugin Boundaries
++
++The plugin API is editor-only by design.
++
++- Allowed: TipTap editor extensions and editor command registration.
++- Disallowed: app shell modifications, including sidebar, menus, toolbar, window controls, and routing.
++
++These boundaries keep the API stable and prevent plugins from mutating shell-level UX.
+diff --git a/packages/plugin-host/src/index.ts b/packages/plugin-host/src/index.ts
+index d1e61d51407549af2a40c8d43e43e2f2f4eb3164..673d215f83edd29d8c5f880f9791aa3d04a706a2
+--- a/packages/plugin-host/src/index.ts
++++ b/packages/plugin-host/src/index.ts
+@@ -1,26 +1,171 @@
++import type { AnyExtension } from '@tiptap/core';
++
++export type PluginHostErrorCode =
++  | 'PLUGIN_NAME_REQUIRED'
++  | 'PLUGIN_VERSION_REQUIRED'
++  | 'PLUGIN_DUPLICATE'
++  | 'PLUGIN_NOT_FOUND'
++  | 'PLUGIN_ALREADY_ACTIVE'
++  | 'PLUGIN_NOT_ACTIVE'
++  | 'PLUGIN_DEACTIVATE_FAILED';
++
++export class PluginHostError extends Error {
++  readonly code: PluginHostErrorCode;
++  readonly pluginName?: string;
++  override readonly cause?: unknown;
++
++  constructor(
++    code: PluginHostErrorCode,
++    message: string,
++    options?: { pluginName?: string; cause?: unknown }
++  ) {
++    super(message);
++    this.code = code;
++    this.pluginName = options?.pluginName;
++    this.cause = options?.cause;
++    this.name = 'PluginHostError';
++  }
++}
++
++export interface HyperdocPluginCommand {
++  name: string;
++  description?: string;
++  execute: () => boolean;
++}
++
++export interface HyperdocPluginLifecycleContext {
++  pluginName: string;
++  plugins: HyperdocPlugin[];
++  activePlugins: HyperdocPlugin[];
++}
++
++/**
++ * Hyperdoc plugins are intentionally editor-scoped.
++ * Allowed: TipTap extensions and editor commands.
++ * Disallowed: app shell/sidebar/menu/toolbar/window mutation.
++ */
+ export interface HyperdocPlugin {
+   name: string;
+   version: string;
++  extensions?: AnyExtension[];
++  commands?: HyperdocPluginCommand[];
++  onActivate?: (context: HyperdocPluginLifecycleContext) => void;
++  onDeactivate?: (context: HyperdocPluginLifecycleContext) => void;
+ }
+ 
+ export interface PluginHost {
+   register(plugin: HyperdocPlugin): void;
+   list(): HyperdocPlugin[];
++  get(name: string): HyperdocPlugin | undefined;
++  activate(name: string): void;
++  deactivate(name: string): void;
++  listActive(): HyperdocPlugin[];
+ }
+ 
+ class InMemoryPluginHost implements PluginHost {
+   private plugins = new Map<string, HyperdocPlugin>();
++  private activePluginNames: string[] = [];
+ 
+   register(plugin: HyperdocPlugin): void {
++    this.validatePluginMetadata(plugin);
++
+     if (this.plugins.has(plugin.name)) {
+-      throw new Error(`Plugin already registered: ${plugin.name}`);
++      throw new PluginHostError(
++        'PLUGIN_DUPLICATE',
++        `Plugin already registered: ${plugin.name}`,
++        { pluginName: plugin.name }
++      );
+     }
++
+     this.plugins.set(plugin.name, plugin);
+   }
+ 
+   list(): HyperdocPlugin[] {
+     return [...this.plugins.values()];
+   }
++
++  get(name: string): HyperdocPlugin | undefined {
++    return this.plugins.get(name);
++  }
++
++  activate(name: string): void {
++    const plugin = this.requireRegisteredPlugin(name);
++
++    if (this.isActive(name)) {
++      throw new PluginHostError(
++        'PLUGIN_ALREADY_ACTIVE',
++        `Plugin is already active: ${name}`,
++        { pluginName: name }
++      );
++    }
++
++    plugin.onActivate?.(this.createLifecycleContext(name));
++    this.activePluginNames.push(name);
++  }
++
++  deactivate(name: string): void {
++    const plugin = this.requireRegisteredPlugin(name);
++
++    if (!this.isActive(name)) {
++      throw new PluginHostError('PLUGIN_NOT_ACTIVE', `Plugin is not active: ${name}`, {
++        pluginName: name
++      });
++    }
++
++    try {
++      plugin.onDeactivate?.(this.createLifecycleContext(name));
++    } catch (error: unknown) {
++      throw new PluginHostError(
++        'PLUGIN_DEACTIVATE_FAILED',
++        `Failed to deactivate plugin: ${name}`,
++        { pluginName: name, cause: error }
++      );
++    }
++
++    this.activePluginNames = this.activePluginNames.filter(
++      (activePluginName) => activePluginName !== name
++    );
++  }
++
++  listActive(): HyperdocPlugin[] {
++    return this.activePluginNames.map((pluginName) =>
++      this.requireRegisteredPlugin(pluginName)
++    );
++  }
++
++  private createLifecycleContext(pluginName: string): HyperdocPluginLifecycleContext {
++    return {
++      pluginName,
++      plugins: this.list(),
++      activePlugins: this.listActive()
++    };
++  }
++
++  private validatePluginMetadata(plugin: HyperdocPlugin): void {
++    if (!plugin.name.trim()) {
++      throw new PluginHostError('PLUGIN_NAME_REQUIRED', 'Plugin metadata requires a name');
++    }
++
++    if (!plugin.version.trim()) {
++      throw new PluginHostError('PLUGIN_VERSION_REQUIRED', 'Plugin metadata requires a version', {
++        pluginName: plugin.name
++      });
++    }
++  }
++
++  private requireRegisteredPlugin(name: string): HyperdocPlugin {
++    const plugin = this.plugins.get(name);
++    if (!plugin) {
++      throw new PluginHostError('PLUGIN_NOT_FOUND', `Plugin is not registered: ${name}`, {
++        pluginName: name
++      });
++    }
++    return plugin;
++  }
++
++  private isActive(name: string): boolean {
++    return this.activePluginNames.includes(name);
++  }
+ }
+ 
+ export function createPluginHost(): PluginHost {
+diff --git a/packages/plugin-host/src/plugin-host.int.test.ts b/packages/plugin-host/src/plugin-host.int.test.ts
+index 4f02879aaf708bbabc6d90bb48c0cd574e4862c4..36374d52c4016c79c9371d8a1c512e7e46571cbd
+--- a/packages/plugin-host/src/plugin-host.int.test.ts
++++ b/packages/plugin-host/src/plugin-host.int.test.ts
+@@ -1,5 +1,6 @@
++import Bold from '@tiptap/extension-bold';
+ import { describe, expect, it } from 'vitest';
+-import { createPluginHost } from './index';
++import { createPluginHost, PluginHostError, type HyperdocPlugin } from './index';
+ 
+ describe('plugin host integration', () => {
+   it('registers plugins and rejects duplicates', () => {
+@@ -7,8 +8,118 @@
+     host.register({ name: 'math', version: '0.1.0' });
+ 
+     expect(host.list()).toHaveLength(1);
+-    expect(() => host.register({ name: 'math', version: '0.2.0' })).toThrow(
+-      'Plugin already registered: math'
+-    );
++
++    try {
++      host.register({ name: 'math', version: '0.2.0' });
++      throw new Error('Expected duplicate registration to fail');
++    } catch (error: unknown) {
++      expect(error).toBeInstanceOf(PluginHostError);
++      expect((error as PluginHostError).code).toBe('PLUGIN_DUPLICATE');
++    }
++  });
++
++  it('rejects plugins missing required metadata with typed errors and no partial registration', () => {
++    const host = createPluginHost();
++
++    try {
++      host.register({ name: '', version: '1.0.0' });
++      throw new Error('Expected registration to fail when plugin name is missing');
++    } catch (error: unknown) {
++      expect(error).toBeInstanceOf(PluginHostError);
++      expect((error as PluginHostError).code).toBe('PLUGIN_NAME_REQUIRED');
++    }
++
++    expect(host.list()).toEqual([]);
++
++    try {
++      host.register({ name: 'invalid', version: '' });
++      throw new Error('Expected registration to fail when plugin version is missing');
++    } catch (error: unknown) {
++      expect(error).toBeInstanceOf(PluginHostError);
++      expect((error as PluginHostError).code).toBe('PLUGIN_VERSION_REQUIRED');
++    }
++
++    expect(host.list()).toEqual([]);
++  });
++
++  it('supports register, list, get, activate, and deactivate', () => {
++    const host = createPluginHost();
++    const plugin: HyperdocPlugin = { name: 'math', version: '1.0.0' };
++
++    host.register(plugin);
++    expect(host.list()).toEqual([plugin]);
++    expect(host.get('math')).toEqual(plugin);
++    expect(host.listActive()).toEqual([]);
++
++    host.activate('math');
++    expect(host.listActive()).toEqual([plugin]);
++
++    host.deactivate('math');
++    expect(host.listActive()).toEqual([]);
++  });
++
++  it('preserves activation order in active plugin listing', () => {
++    const host = createPluginHost();
++    const activationOrder: string[] = [];
++
++    host.register({
++      name: 'alpha',
++      version: '1.0.0',
++      onActivate: () => activationOrder.push('alpha')
++    });
++    host.register({
++      name: 'beta',
++      version: '1.0.0',
++      onActivate: () => activationOrder.push('beta')
++    });
++
++    host.activate('alpha');
++    host.activate('beta');
++
++    expect(activationOrder).toEqual(['alpha', 'beta']);
++    expect(host.listActive().map((plugin) => plugin.name)).toEqual(['alpha', 'beta']);
++  });
++
++  it('rolls back deactivation state when plugin deactivation throws', () => {
++    const host = createPluginHost();
++    host.register({
++      name: 'rollback-safe',
++      version: '1.0.0',
++      onDeactivate: () => {
++        throw new Error('deactivate failed');
++      }
++    });
++    host.activate('rollback-safe');
++
++    try {
++      host.deactivate('rollback-safe');
++      throw new Error('Expected deactivation to fail');
++    } catch (error: unknown) {
++      expect(error).toBeInstanceOf(PluginHostError);
++      expect((error as PluginHostError).code).toBe('PLUGIN_DEACTIVATE_FAILED');
++    }
++
++    expect(host.listActive().map((plugin) => plugin.name)).toEqual(['rollback-safe']);
++  });
++
++  it('activates a plugin with a TipTap mark extension and editor command', () => {
++    const host = createPluginHost();
++    const plugin: HyperdocPlugin = {
++      name: 'formatting',
++      version: '1.0.0',
++      extensions: [Bold],
++      commands: [{ name: 'toggleBold', execute: () => true }]
++    };
++
++    host.register(plugin);
++    host.activate('formatting');
++
++    const activePlugins = host.listActive();
++    expect(activePlugins.map((activePlugin) => activePlugin.name)).toEqual(['formatting']);
++    expect(activePlugins[0]?.extensions).toEqual([Bold]);
++    expect(activePlugins[0]?.commands?.map((command) => command.name)).toEqual([
++      'toggleBold'
++    ]);
++    expect(activePlugins[0]?.commands?.[0]?.execute()).toBe(true);
+   });
+ });
+
+codex
+Implemented US-008 end-to-end and recorded the run outcome.
+
+- Plugin host API expanded in [index.ts](/Users/lars/hyperdoc/packages/plugin-host/src/index.ts):
+  - `HyperdocPlugin` now supports editor extensions/commands and lifecycle hooks.
+  - Registry methods now cover `register`, `list`, `get`, `activate`, `deactivate`, plus `listActive`.
+  - Added typed `PluginHostError` codes, including required metadata rejection (`name`/`version`) with no partial registration.
+- Lifecycle and example coverage added in [plugin-host.int.test.ts](/Users/lars/hyperdoc/packages/plugin-host/src/plugin-host.int.test.ts):
+  - Duplicate registration
+  - Activation order
+  - Deactivation rollback
+  - TipTap mark extension + command plugin activation and active-list presence
+- Plugin boundary documentation added in [README.md](/Users/lars/hyperdoc/packages/plugin-host/README.md):
+  - Editor extensions allowed
+  - App shell modification explicitly disallowed
+- Progress entry appended in [progress.md](/Users/lars/hyperdoc/.ralph/progress.md).
+
+Verification run and passed:
+- `npm run lint`
+- `npm run typecheck`
+- `npm run test:unit`
+- `npm run test:integration`
+- `npm run test:e2e`
+- `cargo test`
+- `cargo clippy -- -D warnings`
+- `npm run build`
+- `npm run build:desktop`
+- `npm run test:installers`
+- `HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 timeout 20s npm run dev` (startup confirmed)
+
+Security/performance/regression audit completed before commit; no new issues identified.
+
+Commits:
+- `f8936f0 feat(plugin-host): add lifecycle registry APIs`
+- `d2f808d chore(ralph): log us-008 progress details`
+
+<promise>COMPLETE</promise>
+diff --git a/packages/plugin-host/README.md b/packages/plugin-host/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..e1050ad7dbdd2f0724624d07d1f12616725ea692
+--- /dev/null
++++ b/packages/plugin-host/README.md
+@@ -0,0 +1,34 @@
++# @hyperdoc/plugin-host
++
++`@hyperdoc/plugin-host` provides the editor plugin registry and lifecycle APIs.
++
++## Lifecycle API
++
++- `register(plugin)`: add a plugin to the registry after metadata validation.
++- `list()`: list all registered plugins in registration order.
++- `get(name)`: get a registered plugin by name.
++- `activate(name)`: activate a registered plugin.
++- `deactivate(name)`: deactivate an active plugin.
++- `listActive()`: list active plugins in activation order.
++
++## Plugin Contract
++
++Plugins implement `HyperdocPlugin` with required metadata:
++
++- `name` (required)
++- `version` (required)
++
++Optional editor extension points:
++
++- `extensions`: TipTap extensions such as marks, nodes, and behaviors.
++- `commands`: editor commands exposed by the plugin.
++- `onActivate` / `onDeactivate`: lifecycle hooks for setup and teardown.
++
++## Plugin Boundaries
++
++The plugin API is editor-only by design.
++
++- Allowed: TipTap editor extensions and editor command registration.
++- Disallowed: app shell modifications, including sidebar, menus, toolbar, window controls, and routing.
++
++These boundaries keep the API stable and prevent plugins from mutating shell-level UX.
+diff --git a/packages/plugin-host/src/index.ts b/packages/plugin-host/src/index.ts
+index d1e61d51407549af2a40c8d43e43e2f2f4eb3164..673d215f83edd29d8c5f880f9791aa3d04a706a2
+--- a/packages/plugin-host/src/index.ts
++++ b/packages/plugin-host/src/index.ts
+@@ -1,26 +1,171 @@
++import type { AnyExtension } from '@tiptap/core';
++
++export type PluginHostErrorCode =
++  | 'PLUGIN_NAME_REQUIRED'
++  | 'PLUGIN_VERSION_REQUIRED'
++  | 'PLUGIN_DUPLICATE'
++  | 'PLUGIN_NOT_FOUND'
++  | 'PLUGIN_ALREADY_ACTIVE'
++  | 'PLUGIN_NOT_ACTIVE'
++  | 'PLUGIN_DEACTIVATE_FAILED';
++
++export class PluginHostError extends Error {
++  readonly code: PluginHostErrorCode;
++  readonly pluginName?: string;
++  override readonly cause?: unknown;
++
++  constructor(
++    code: PluginHostErrorCode,
++    message: string,
++    options?: { pluginName?: string; cause?: unknown }
++  ) {
++    super(message);
++    this.code = code;
++    this.pluginName = options?.pluginName;
++    this.cause = options?.cause;
++    this.name = 'PluginHostError';
++  }
++}
++
++export interface HyperdocPluginCommand {
++  name: string;
++  description?: string;
++  execute: () => boolean;
++}
++
++export interface HyperdocPluginLifecycleContext {
++  pluginName: string;
++  plugins: HyperdocPlugin[];
++  activePlugins: HyperdocPlugin[];
++}
++
++/**
++ * Hyperdoc plugins are intentionally editor-scoped.
++ * Allowed: TipTap extensions and editor commands.
++ * Disallowed: app shell/sidebar/menu/toolbar/window mutation.
++ */
+ export interface HyperdocPlugin {
+   name: string;
+   version: string;
++  extensions?: AnyExtension[];
++  commands?: HyperdocPluginCommand[];
++  onActivate?: (context: HyperdocPluginLifecycleContext) => void;
++  onDeactivate?: (context: HyperdocPluginLifecycleContext) => void;
+ }
+ 
+ export interface PluginHost {
+   register(plugin: HyperdocPlugin): void;
+   list(): HyperdocPlugin[];
++  get(name: string): HyperdocPlugin | undefined;
++  activate(name: string): void;
++  deactivate(name: string): void;
++  listActive(): HyperdocPlugin[];
+ }
+ 
+ class InMemoryPluginHost implements PluginHost {
+   private plugins = new Map<string, HyperdocPlugin>();
++  private activePluginNames: string[] = [];
+ 
+   register(plugin: HyperdocPlugin): void {
++    this.validatePluginMetadata(plugin);
++
+     if (this.plugins.has(plugin.name)) {
+-      throw new Error(`Plugin already registered: ${plugin.name}`);
++      throw new PluginHostError(
++        'PLUGIN_DUPLICATE',
++        `Plugin already registered: ${plugin.name}`,
++        { pluginName: plugin.name }
++      );
+     }
++
+     this.plugins.set(plugin.name, plugin);
+   }
+ 
+   list(): HyperdocPlugin[] {
+     return [...this.plugins.values()];
+   }
++
++  get(name: string): HyperdocPlugin | undefined {
++    return this.plugins.get(name);
++  }
++
++  activate(name: string): void {
++    const plugin = this.requireRegisteredPlugin(name);
++
++    if (this.isActive(name)) {
++      throw new PluginHostError(
++        'PLUGIN_ALREADY_ACTIVE',
++        `Plugin is already active: ${name}`,
++        { pluginName: name }
++      );
++    }
++
++    plugin.onActivate?.(this.createLifecycleContext(name));
++    this.activePluginNames.push(name);
++  }
++
++  deactivate(name: string): void {
++    const plugin = this.requireRegisteredPlugin(name);
++
++    if (!this.isActive(name)) {
++      throw new PluginHostError('PLUGIN_NOT_ACTIVE', `Plugin is not active: ${name}`, {
++        pluginName: name
++      });
++    }
++
++    try {
++      plugin.onDeactivate?.(this.createLifecycleContext(name));
++    } catch (error: unknown) {
++      throw new PluginHostError(
++        'PLUGIN_DEACTIVATE_FAILED',
++        `Failed to deactivate plugin: ${name}`,
++        { pluginName: name, cause: error }
++      );
++    }
++
++    this.activePluginNames = this.activePluginNames.filter(
++      (activePluginName) => activePluginName !== name
++    );
++  }
++
++  listActive(): HyperdocPlugin[] {
++    return this.activePluginNames.map((pluginName) =>
++      this.requireRegisteredPlugin(pluginName)
++    );
++  }
++
++  private createLifecycleContext(pluginName: string): HyperdocPluginLifecycleContext {
++    return {
++      pluginName,
++      plugins: this.list(),
++      activePlugins: this.listActive()
++    };
++  }
++
++  private validatePluginMetadata(plugin: HyperdocPlugin): void {
++    if (!plugin.name.trim()) {
++      throw new PluginHostError('PLUGIN_NAME_REQUIRED', 'Plugin metadata requires a name');
++    }
++
++    if (!plugin.version.trim()) {
++      throw new PluginHostError('PLUGIN_VERSION_REQUIRED', 'Plugin metadata requires a version', {
++        pluginName: plugin.name
++      });
++    }
++  }
++
++  private requireRegisteredPlugin(name: string): HyperdocPlugin {
++    const plugin = this.plugins.get(name);
++    if (!plugin) {
++      throw new PluginHostError('PLUGIN_NOT_FOUND', `Plugin is not registered: ${name}`, {
++        pluginName: name
++      });
++    }
++    return plugin;
++  }
++
++  private isActive(name: string): boolean {
++    return this.activePluginNames.includes(name);
++  }
+ }
+ 
+ export function createPluginHost(): PluginHost {
+diff --git a/packages/plugin-host/src/plugin-host.int.test.ts b/packages/plugin-host/src/plugin-host.int.test.ts
+index 4f02879aaf708bbabc6d90bb48c0cd574e4862c4..36374d52c4016c79c9371d8a1c512e7e46571cbd
+--- a/packages/plugin-host/src/plugin-host.int.test.ts
++++ b/packages/plugin-host/src/plugin-host.int.test.ts
+@@ -1,5 +1,6 @@
++import Bold from '@tiptap/extension-bold';
+ import { describe, expect, it } from 'vitest';
+-import { createPluginHost } from './index';
++import { createPluginHost, PluginHostError, type HyperdocPlugin } from './index';
+ 
+ describe('plugin host integration', () => {
+   it('registers plugins and rejects duplicates', () => {
+@@ -7,8 +8,118 @@
+     host.register({ name: 'math', version: '0.1.0' });
+ 
+     expect(host.list()).toHaveLength(1);
+-    expect(() => host.register({ name: 'math', version: '0.2.0' })).toThrow(
+-      'Plugin already registered: math'
+-    );
++
++    try {
++      host.register({ name: 'math', version: '0.2.0' });
++      throw new Error('Expected duplicate registration to fail');
++    } catch (error: unknown) {
++      expect(error).toBeInstanceOf(PluginHostError);
++      expect((error as PluginHostError).code).toBe('PLUGIN_DUPLICATE');
++    }
++  });
++
++  it('rejects plugins missing required metadata with typed errors and no partial registration', () => {
++    const host = createPluginHost();
++
++    try {
++      host.register({ name: '', version: '1.0.0' });
++      throw new Error('Expected registration to fail when plugin name is missing');
++    } catch (error: unknown) {
++      expect(error).toBeInstanceOf(PluginHostError);
++      expect((error as PluginHostError).code).toBe('PLUGIN_NAME_REQUIRED');
++    }
++
++    expect(host.list()).toEqual([]);
++
++    try {
++      host.register({ name: 'invalid', version: '' });
++      throw new Error('Expected registration to fail when plugin version is missing');
++    } catch (error: unknown) {
++      expect(error).toBeInstanceOf(PluginHostError);
++      expect((error as PluginHostError).code).toBe('PLUGIN_VERSION_REQUIRED');
++    }
++
++    expect(host.list()).toEqual([]);
++  });
++
++  it('supports register, list, get, activate, and deactivate', () => {
++    const host = createPluginHost();
++    const plugin: HyperdocPlugin = { name: 'math', version: '1.0.0' };
++
++    host.register(plugin);
++    expect(host.list()).toEqual([plugin]);
++    expect(host.get('math')).toEqual(plugin);
++    expect(host.listActive()).toEqual([]);
++
++    host.activate('math');
++    expect(host.listActive()).toEqual([plugin]);
++
++    host.deactivate('math');
++    expect(host.listActive()).toEqual([]);
++  });
++
++  it('preserves activation order in active plugin listing', () => {
++    const host = createPluginHost();
++    const activationOrder: string[] = [];
++
++    host.register({
++      name: 'alpha',
++      version: '1.0.0',
++      onActivate: () => activationOrder.push('alpha')
++    });
++    host.register({
++      name: 'beta',
++      version: '1.0.0',
++      onActivate: () => activationOrder.push('beta')
++    });
++
++    host.activate('alpha');
++    host.activate('beta');
++
++    expect(activationOrder).toEqual(['alpha', 'beta']);
++    expect(host.listActive().map((plugin) => plugin.name)).toEqual(['alpha', 'beta']);
++  });
++
++  it('rolls back deactivation state when plugin deactivation throws', () => {
++    const host = createPluginHost();
++    host.register({
++      name: 'rollback-safe',
++      version: '1.0.0',
++      onDeactivate: () => {
++        throw new Error('deactivate failed');
++      }
++    });
++    host.activate('rollback-safe');
++
++    try {
++      host.deactivate('rollback-safe');
++      throw new Error('Expected deactivation to fail');
++    } catch (error: unknown) {
++      expect(error).toBeInstanceOf(PluginHostError);
++      expect((error as PluginHostError).code).toBe('PLUGIN_DEACTIVATE_FAILED');
++    }
++
++    expect(host.listActive().map((plugin) => plugin.name)).toEqual(['rollback-safe']);
++  });
++
++  it('activates a plugin with a TipTap mark extension and editor command', () => {
++    const host = createPluginHost();
++    const plugin: HyperdocPlugin = {
++      name: 'formatting',
++      version: '1.0.0',
++      extensions: [Bold],
++      commands: [{ name: 'toggleBold', execute: () => true }]
++    };
++
++    host.register(plugin);
++    host.activate('formatting');
++
++    const activePlugins = host.listActive();
++    expect(activePlugins.map((activePlugin) => activePlugin.name)).toEqual(['formatting']);
++    expect(activePlugins[0]?.extensions).toEqual([Bold]);
++    expect(activePlugins[0]?.commands?.map((command) => command.name)).toEqual([
++      'toggleBold'
++    ]);
++    expect(activePlugins[0]?.commands?.[0]?.execute()).toBe(true);
+   });
+ });
+
+tokens used
+136,894
+Implemented US-008 end-to-end and recorded the run outcome.
+
+- Plugin host API expanded in [index.ts](/Users/lars/hyperdoc/packages/plugin-host/src/index.ts):
+  - `HyperdocPlugin` now supports editor extensions/commands and lifecycle hooks.
+  - Registry methods now cover `register`, `list`, `get`, `activate`, `deactivate`, plus `listActive`.
+  - Added typed `PluginHostError` codes, including required metadata rejection (`name`/`version`) with no partial registration.
+- Lifecycle and example coverage added in [plugin-host.int.test.ts](/Users/lars/hyperdoc/packages/plugin-host/src/plugin-host.int.test.ts):
+  - Duplicate registration
+  - Activation order
+  - Deactivation rollback
+  - TipTap mark extension + command plugin activation and active-list presence
+- Plugin boundary documentation added in [README.md](/Users/lars/hyperdoc/packages/plugin-host/README.md):
+  - Editor extensions allowed
+  - App shell modification explicitly disallowed
+- Progress entry appended in [progress.md](/Users/lars/hyperdoc/.ralph/progress.md).
+
+Verification run and passed:
+- `npm run lint`
+- `npm run typecheck`
+- `npm run test:unit`
+- `npm run test:integration`
+- `npm run test:e2e`
+- `cargo test`
+- `cargo clippy -- -D warnings`
+- `npm run build`
+- `npm run build:desktop`
+- `npm run test:installers`
+- `HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 timeout 20s npm run dev` (startup confirmed)
+
+Security/performance/regression audit completed before commit; no new issues identified.
+
+Commits:
+- `f8936f0 feat(plugin-host): add lifecycle registry APIs`
+- `d2f808d chore(ralph): log us-008 progress details`
+
+<promise>COMPLETE</promise>

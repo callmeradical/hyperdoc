@@ -6,9 +6,12 @@ import TableCell from '@tiptap/extension-table-cell';
 import TableHeader from '@tiptap/extension-table-header';
 import TableRow from '@tiptap/extension-table-row';
 import StarterKit from '@tiptap/starter-kit';
+import { firstPartyPluginExtensions } from './plugins';
 
 export const coreMarkdownExtensions: AnyExtension[] = [
-  StarterKit,
+  StarterKit.configure({
+    codeBlock: false
+  }),
   Link.configure({
     openOnClick: false,
     autolink: true,
@@ -20,7 +23,8 @@ export const coreMarkdownExtensions: AnyExtension[] = [
   }),
   TableRow,
   TableHeader,
-  TableCell
+  TableCell,
+  ...firstPartyPluginExtensions
 ];
 
 export function createCoreMarkdownExtensions(): AnyExtension[] {

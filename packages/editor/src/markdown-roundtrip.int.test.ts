@@ -36,4 +36,25 @@ describe('markdown roundtrip conversion', () => {
 
     expect(output).toBe(fixture);
   });
+
+  it('renders inline math and fenced TypeScript code while preserving markdown output', () => {
+    const fixture = [
+      '# Engineering Note',
+      '',
+      'Inline math: $E=mc^2$',
+      '',
+      '```ts',
+      'const energy: number = 42;',
+      '```'
+    ].join('\n');
+
+    const editorState = markdownToEditorState(fixture);
+    expect(editorState.isSourceFallback).toBe(false);
+
+    const output = editorStateToMarkdown(editorState.content);
+
+    expect(output).toContain('$E=mc^2$');
+    expect(output).toContain('```ts');
+    expect(output).toContain('const energy: number = 42;');
+  });
 });

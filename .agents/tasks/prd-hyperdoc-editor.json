@@ -323,7 +323,7 @@
     {
       "id": "US-008",
       "title": "Create plugin registry and extension lifecycle APIs",
-      "status": "in_progress",
+      "status": "done",
       "dependsOn": [
         "US-002"
       ],
@@ -336,13 +336,13 @@
         "Negative case: plugin missing required metadata (`name` or `version`) is rejected with typed error and no partial registration."
       ],
       "startedAt": "2026-04-09T19:53:05.635296+00:00",
-      "completedAt": null,
-      "updatedAt": "2026-04-09T19:53:05.635460+00:00"
+      "completedAt": "2026-04-09T19:58:31.618887+00:00",
+      "updatedAt": "2026-04-09T19:58:31.618686+00:00"
     },
     {
       "id": "US-009",
       "title": "Ship math and code block plugins",
-      "status": "open",
+      "status": "in_progress",
       "dependsOn": [
         "US-008"
       ],
@@ -353,7 +353,10 @@
         "Math plugin supports inline and block LaTeX; code plugin supports fenced blocks with language selection and highlighting.",
         "Example case: markdown containing `$E=mc^2$` and fenced `ts` block renders correctly in editor and exports back to markdown.",
         "Negative case: invalid LaTeX or unknown code language shows non-destructive inline error state while preserving source text."
-      ]
+      ],
+      "startedAt": "2026-04-09T19:58:33.683869+00:00",
+      "completedAt": null,
+      "updatedAt": "2026-04-09T19:58:33.684047+00:00"
     },
     {
       "id": "US-010",

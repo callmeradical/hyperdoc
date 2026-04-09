@@ -419,6 +419,115 @@ p {
   color: var(--editor-selection-fg);
 }
 
+.hyperdoc-math-node {
+  border-radius: 0.45rem;
+  border: 1px solid transparent;
+}
+
+.hyperdoc-math-node-inline {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.2rem;
+  margin: 0 0.08rem;
+}
+
+.hyperdoc-math-node-block {
+  display: block;
+  margin: 0.5rem 0;
+  padding: 0.45rem 0.6rem;
+  overflow-x: auto;
+}
+
+.hyperdoc-math-error {
+  border-color: #efb4c0;
+  background: #fff4f7;
+  color: #962439;
+  font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
+  white-space: pre-wrap;
+}
+
+.hyperdoc-math-error-message {
+  font-size: 0.85em;
+}
+
+.hyperdoc-code-block-node {
+  border: 1px solid var(--line-200);
+  border-radius: 0.7rem;
+  background: #f7f9fc;
+  padding: 0.55rem 0.6rem;
+}
+
+.hyperdoc-code-block-controls {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0.45rem;
+}
+
+.hyperdoc-code-block-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--ink-700);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.hyperdoc-code-block-select {
+  width: auto;
+  min-width: 8rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--line-300);
+  background: #ffffff;
+  padding: 0.2rem 0.45rem;
+}
+
+.hyperdoc-code-block-error {
+  margin: 0 0 0.45rem;
+  border: 1px solid #efb4c0;
+  background: #fff4f7;
+  color: #962439;
+  border-radius: 0.45rem;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.86rem;
+}
+
+.hyperdoc-code-block-highlight pre,
+.hyperdoc-code-block-fallback {
+  margin: 0;
+  overflow-x: auto;
+}
+
+.hyperdoc-code-block-highlight .shiki {
+  border-radius: 0.55rem;
+  border: 1px solid var(--line-200);
+  background: #0f1720;
+  color: #e8f2ff;
+  padding: 0.6rem;
+  font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
+}
+
+.hyperdoc-code-token-keyword {
+  color: #8fc7ff;
+  font-weight: 600;
+}
+
+.hyperdoc-code-token-number {
+  color: #ffd38f;
+}
+
+.hyperdoc-code-token-string {
+  color: #97e7b8;
+}
+
+.hyperdoc-code-block-fallback {
+  border-radius: 0.55rem;
+  border: 1px solid var(--line-200);
+  background: #111a24;
+  color: #ebf2f8;
+  padding: 0.6rem;
+  font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
+}
+
 .hyperdoc-editor-shell-mode-focus .hyperdoc-editor-content {
   position: relative;
 }

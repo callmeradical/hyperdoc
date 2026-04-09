@@ -1,6 +1,7 @@
 # Activity Log
 
 ## Run Summary
+- 2026-04-09 15:58:31 | run=20260409-142043-1362 | iter=8 | mode=build | story=US-008 | duration=326s | status=success
 - 2026-04-09 15:53:03 | run=20260409-142043-1362 | iter=7 | mode=build | story=US-007 | duration=873s | status=success
 - 2026-04-09 15:38:28 | run=20260409-142043-1362 | iter=6 | mode=build | story=US-006 | duration=977s | status=success
 - 2026-04-09 15:22:09 | run=20260409-142043-1362 | iter=5 | mode=build | story=US-005 | duration=714s | status=success
@@ -60,3 +61,9 @@
 [2026-04-09 15:55:52] US-008 major code changes complete: plugin host lifecycle API + typed errors + integration tests + plugin boundary docs
 [2026-04-09 15:57:15] US-008 verification complete: all quality gates passed plus dev startup smoke check
 [2026-04-09 15:58:08] US-008 progress log updated with verification and implementation details
+[2026-04-09 15:58:31] ITERATION 8 end (duration=326s)
+[2026-04-09 15:58:33] ITERATION 9 start (mode=build story=US-009)
+[2026-04-09 15:58:54] US-009 iteration 9 start: reviewing guardrails, errors, and PRD context
+[2026-04-09 16:01:59] US-009 implementing plugin-math/plugin-code-block packages and editor/plugin-host wiring
+[2026-04-09 16:06:43] US-009 major code changes complete: added plugin-math/plugin-code-block, editor registration, markdown hooks, and tests
+[2026-04-09 16:37:58] US-009 verification complete: full quality gates passed, dev startup smoke check passed, and browser validation passed with screenshot .ralph/runs/us009-browser-validation.png

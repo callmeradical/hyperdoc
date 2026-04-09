@@ -1,0 +1,14 @@
+{
+  "name": "@hyperdoc/plugin-code-block",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@hyperdoc/plugin-host": "file:../plugin-host",
+    "@tiptap/core": "^2.26.3",
+    "@tiptap/extension-code-block": "^2.26.3",
+    "shiki": "^3.23.0"
+  },
+  "main": "src/index.ts",
+  "types": "src/index.ts"
+}

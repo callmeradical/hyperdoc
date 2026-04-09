@@ -1,6 +1,7 @@
 export { executeEditorCommand, dispatchEditorShortcut, getToolbarCommands, getShortcutMapForPlatform, detectEditorPlatform } from './commands';
 export type { EditorCommandId, EditorPlatform, EditorToolbarCommand } from './commands';
 export { createCoreMarkdownExtensions, coreMarkdownExtensions } from './extensions';
+export { firstPartyPluginExtensions, firstPartyPluginHost } from './plugins';
 export { MarkdownEditor } from './MarkdownEditor';
 export type { MarkdownEditorMode, MarkdownEditorProps } from './MarkdownEditor';
 export {
