@@ -219,6 +219,10 @@ p {
   gap: 0.8rem;
 }
 
+.workspace-content-sidebar-hidden {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .sidebar-file-tree,
 .workspace-main {
   border: 1px solid var(--line-200);
@@ -248,12 +252,35 @@ p {
   overflow: auto;
 }
 
+.file-tree-list li {
+  margin: 0;
+}
+
 .file-tree-item {
   width: 100%;
   text-align: left;
   background: transparent;
   color: var(--ink-700);
   border: 1px solid transparent;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding-left: calc(0.55rem + (var(--file-tree-depth, 0) * 0.9rem));
+}
+
+.file-tree-item-directory {
+  color: var(--ink-600);
+}
+
+.file-tree-item-icon {
+  width: 1.25rem;
+  text-align: center;
+}
+
+.file-tree-item-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .file-tree-item:hover,
@@ -291,6 +318,10 @@ p {
   background: var(--tab-active-bg);
 }
 
+.tab-item-dirty {
+  border-color: var(--accent-500);
+}
+
 .tab-item-loading {
   opacity: 0.75;
 }
@@ -300,7 +331,8 @@ p {
 }
 
 .tab-select,
-.tab-close {
+.tab-close,
+.tab-move {
   background: transparent;
   color: var(--ink-700);
   padding: 0.35rem 0.75rem;
@@ -308,8 +340,27 @@ p {
 }
 
 .tab-select:hover:enabled,
-.tab-close:hover:enabled {
+.tab-close:hover:enabled,
+.tab-move:hover:enabled {
   background: var(--interactive-hover);
+}
+
+.tab-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.tab-dirty-indicator {
+  color: var(--accent-700);
+  font-size: 0.7rem;
+}
+
+.tab-label {
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .editor-pane {
@@ -870,6 +921,13 @@ p {
   gap: 1rem;
   flex-wrap: wrap;
   font-size: 0.93rem;
+}
+
+.dirty-tab-list {
+  margin: 0;
+  padding-left: 1.2rem;
+  max-height: 10rem;
+  overflow: auto;
 }
 
 @media (max-width: 1024px) {

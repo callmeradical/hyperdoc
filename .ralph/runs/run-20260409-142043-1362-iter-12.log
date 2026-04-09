@@ -255326,3 +255326,4940 @@ index e750dc989640ef09afa10ff43a60056e04590abf..f18b4ebaf782212bd0c38fff0d82d61b
 +    );
 +}
 
+exec
+/bin/zsh -lc 'git add -A && git commit -m "chore(progress): sync iteration log tail" -m "Capture final iteration log updates after verification and reporting." || true; echo "STATUS:"; git status --porcelain; echo "HEAD:"; git show -s --format="%h %s" HEAD' in /Users/lars/hyperdoc
+diff --git a/apps/app-shell/src/App.tsx b/apps/app-shell/src/App.tsx
+index 3fd432320e3284d8e21c109e4f4567509a353477..7b6310ce475e60aa581ac047c768d04c06d8e3c7
+--- a/apps/app-shell/src/App.tsx
++++ b/apps/app-shell/src/App.tsx
+@@ -11,6 +11,9 @@
+   THEMES
+ } from '@hyperdoc/themes';
+ import { EditorPane } from './components/EditorPane';
++import { BranchSwitcher } from './components/BranchSwitcher';
++import { CommitList } from './components/CommitList';
++import { DiffViewer } from './components/DiffViewer';
+ import { SidebarFileTree } from './components/SidebarFileTree';
+ import { StatusBar } from './components/StatusBar';
+ import { TabBar } from './components/TabBar';
+@@ -19,7 +22,15 @@
+   EDITOR_MODE_OPTIONS,
+   resolveEditorModePreference
+ } from './editorModes';
+-import { gitClient, isNonGitError, RepoInfo, RepoStatusResponse } from './gitClient';
++import {
++  CommitLogEntry,
++  FileDiffResponse,
++  gitClient,
++  isNonGitError,
++  RepoBranch,
++  RepoInfo,
++  RepoStatusResponse
++} from './gitClient';
+ import { planImageAsset } from './mediaAssets';
+ 
+ type Route =
+@@ -34,6 +45,11 @@
+   | {
+       kind: 'settings';
+       repoId: string;
++    }
++  | {
++      kind: 'history';
++      repoId: string;
++      filePath: string;
+     };
+ 
+ interface RepoRegistryEntry {
+@@ -62,6 +78,25 @@
+   details: string;
+ }
+ 
++interface BranchPanelState {
++  isLoading: boolean;
++  isPushing: boolean;
++  isPulling: boolean;
++  branches: RepoBranch[];
++  errorMessage: string | null;
++  draftBranchName: string;
++}
++
++interface FileHistoryState {
++  isLoading: boolean;
++  commits: CommitLogEntry[];
++  errorMessage: string | null;
++  selectedCommitHash: string | null;
++  diff: FileDiffResponse | null;
++  diffIsLoading: boolean;
++  diffErrorMessage: string | null;
++}
++
+ type RepoThemeOverrides = Record<string, string>;
+ type RepoEditorModeOverrides = Record<string, string>;
+ 
+@@ -120,6 +155,15 @@
+     };
+   }
+ 
++  const historyMatch = pathname.match(/^\/repo\/([^/]+)\/history\/(.+)$/);
++  if (historyMatch) {
++    return {
++      kind: 'history',
++      repoId: decodeRouteSegment(historyMatch[1]),
++      filePath: decodeFilePath(historyMatch[2])
++    };
++  }
++
+   const workspaceMatch = pathname.match(/^\/repo\/([^/]+)\/file(?:\/(.*))?$/);
+   if (workspaceMatch) {
+     const repoId = decodeRouteSegment(workspaceMatch[1]);
+@@ -147,6 +191,10 @@
+   return `/repo/${encodeURIComponent(repoId)}/settings`;
+ }
+ 
++function buildHistoryPath(repoId: string, filePath: string): string {
++  return `/repo/${encodeURIComponent(repoId)}/history/${encodeFilePath(filePath)}`;
++}
++
+ function normalizeInputPath(value: string): string {
+   return value.trim();
+ }
+@@ -414,13 +462,33 @@
+   const [repoStatus, setRepoStatus] = useState<RepoStatusResponse | null>(null);
+   const [tabOrder, setTabOrder] = useState<string[]>([]);
+   const [tabs, setTabs] = useState<Record<string, TabState>>({});
++  const [branchPanelState, setBranchPanelState] = useState<BranchPanelState>({
++    isLoading: false,
++    isPushing: false,
++    isPulling: false,
++    branches: [],
++    errorMessage: null,
++    draftBranchName: 'draft/spec-v2'
++  });
++  const [fileHistoryState, setFileHistoryState] = useState<FileHistoryState>({
++    isLoading: false,
++    commits: [],
++    errorMessage: null,
++    selectedCommitHash: null,
++    diff: null,
++    diffIsLoading: false,
++    diffErrorMessage: null
++  });
++  const [manualCommitMessage, setManualCommitMessage] = useState('Update workspace changes');
++  const [isCommitting, setIsCommitting] = useState(false);
+   const [lastAction, setLastAction] = useState<string | null>(null);
+ 
+   const activeRepo =
+-    route.kind === 'workspace' || route.kind === 'settings'
++    route.kind === 'workspace' || route.kind === 'settings' || route.kind === 'history'
+       ? repoRegistry.find((entry) => entry.id === route.repoId) ?? null
+       : null;
+   const activeFilePath = route.kind === 'workspace' ? route.filePath : null;
++  const historyFilePath = route.kind === 'history' ? route.filePath : null;
+   const settingsRepoId = route.kind === 'settings' ? route.repoId : null;
+ 
+   const systemThemeKey = useMemo(() => getDefaultThemeKey(prefersDarkMode), [prefersDarkMode]);
+@@ -542,6 +610,31 @@
+     }
+   }, []);
+ 
++  const refreshBranches = useCallback(async (repoPath: string) => {
++    setBranchPanelState((current) => ({
++      ...current,
++      isLoading: true,
++      errorMessage: null
++    }));
++
++    try {
++      const branches = await gitClient.repoBranchList(repoPath);
++      setBranchPanelState((current) => ({
++        ...current,
++        isLoading: false,
++        branches,
++        errorMessage: null
++      }));
++    } catch (error) {
++      setBranchPanelState((current) => ({
++        ...current,
++        isLoading: false,
++        branches: [],
++        errorMessage: summarizeError(error)
++      }));
++    }
++  }, []);
++
+   const loadTab = useCallback(async (repoPath: string, filePath: string) => {
+     setTabs((currentTabs) => {
+       const currentTab = currentTabs[filePath];
+@@ -580,6 +673,45 @@
+     }
+   }, []);
+ 
++  const loadFileHistory = useCallback(
++    async (repoPath: string, filePath: string, preferredCommitHash: string | null = null) => {
++      setFileHistoryState((current) => ({
++        ...current,
++        isLoading: true,
++        errorMessage: null
++      }));
++
++      try {
++        const commits = await gitClient.repoFileLog(repoPath, filePath, 100);
++        const nextSelectedCommitHash =
++          preferredCommitHash && commits.some((entry) => entry.hash === preferredCommitHash)
++            ? preferredCommitHash
++            : commits[0]?.hash ?? null;
++
++        setFileHistoryState((current) => ({
++          ...current,
++          isLoading: false,
++          commits,
++          errorMessage: null,
++          selectedCommitHash: nextSelectedCommitHash,
++          diff: nextSelectedCommitHash === current.selectedCommitHash ? current.diff : null,
++          diffErrorMessage: null
++        }));
++      } catch (error) {
++        setFileHistoryState((current) => ({
++          ...current,
++          isLoading: false,
++          commits: [],
++          errorMessage: summarizeError(error),
++          selectedCommitHash: null,
++          diff: null,
++          diffErrorMessage: null
++        }));
++      }
++    },
++    []
++  );
++
+   const seedRepoFiles = useCallback(
+     async (repoPath: string, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
+       const existingFiles = await gitClient.repoFiles(repoPath);
+@@ -606,7 +738,7 @@
+   );
+ 
+   useEffect(() => {
+-    if (!activeRepo || (route.kind !== 'workspace' && route.kind !== 'settings')) {
++    if (!activeRepo || (route.kind !== 'workspace' && route.kind !== 'settings' && route.kind !== 'history')) {
+       setRepoFilesState({
+         isLoading: false,
+         files: [],
+@@ -615,6 +747,25 @@
+       setRepoStatus(null);
+       setTabOrder([]);
+       setTabs({});
++      setBranchPanelState({
++        isLoading: false,
++        isPushing: false,
++        isPulling: false,
++        branches: [],
++        errorMessage: null,
++        draftBranchName: 'draft/spec-v2'
++      });
++      setFileHistoryState({
++        isLoading: false,
++        commits: [],
++        errorMessage: null,
++        selectedCommitHash: null,
++        diff: null,
++        diffIsLoading: false,
++        diffErrorMessage: null
++      });
++      setManualCommitMessage('Update workspace changes');
++      setIsCommitting(false);
+       setLastAction(null);
+       return;
+     }
+@@ -679,6 +830,77 @@
+     void loadTab(activeRepo.rootPath, activeFilePath);
+   }, [activeFilePath, activeRepo, loadTab, route.kind]);
+ 
++  useEffect(() => {
++    if (!activeRepo) {
++      return;
++    }
++
++    if (route.kind !== 'workspace' && route.kind !== 'history' && route.kind !== 'settings') {
++      return;
++    }
++
++    void refreshBranches(activeRepo.rootPath);
++  }, [activeRepo, refreshBranches, route.kind]);
++
++  useEffect(() => {
++    if (!activeRepo || route.kind !== 'history') {
++      setFileHistoryState({
++        isLoading: false,
++        commits: [],
++        errorMessage: null,
++        selectedCommitHash: null,
++        diff: null,
++        diffIsLoading: false,
++        diffErrorMessage: null
++      });
++      return;
++    }
++
++    void loadFileHistory(activeRepo.rootPath, route.filePath);
++  }, [activeRepo, loadFileHistory, route]);
++
++  useEffect(() => {
++    if (!activeRepo || route.kind !== 'history') {
++      return;
++    }
++
++    const selectedCommitHash = fileHistoryState.selectedCommitHash;
++    if (!selectedCommitHash) {
++      setFileHistoryState((current) => ({
++        ...current,
++        diff: null,
++        diffIsLoading: false,
++        diffErrorMessage: null
++      }));
++      return;
++    }
++
++    setFileHistoryState((current) => ({
++      ...current,
++      diffIsLoading: true,
++      diffErrorMessage: null
++    }));
++
++    gitClient
++      .repoFileDiff(activeRepo.rootPath, route.filePath, selectedCommitHash)
++      .then((diff) => {
++        setFileHistoryState((current) => ({
++          ...current,
++          diff,
++          diffIsLoading: false,
++          diffErrorMessage: null
++        }));
++      })
++      .catch((error) => {
++        setFileHistoryState((current) => ({
++          ...current,
++          diff: null,
++          diffIsLoading: false,
++          diffErrorMessage: summarizeError(error)
++        }));
++      });
++  }, [activeRepo, fileHistoryState.selectedCommitHash, route]);
++
+   const openWorkspaceRepo = useCallback(
+     (repo: RepoInfo, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
+       const selectedEntry = registerRepo(repo, source, remoteUrl);
+@@ -760,8 +982,7 @@
+       setWelcomeBusyAction('clone');
+ 
+       try {
+-        const repo = await gitClient.repoInit(destinationPath);
+-        await seedRepoFiles(repo.rootPath, 'clone', remoteUrl);
++        const repo = await gitClient.repoClone(remoteUrl, destinationPath);
+         openWorkspaceRepo(repo, 'clone', remoteUrl);
+       } catch (error) {
+         setWelcomeErrorMessage(`Clone setup failed: ${summarizeError(error)}`);
+@@ -769,7 +990,7 @@
+         setWelcomeBusyAction(null);
+       }
+     },
+-    [cloneDestinationPath, cloneRemoteUrl, openWorkspaceRepo, seedRepoFiles]
++    [cloneDestinationPath, cloneRemoteUrl, openWorkspaceRepo]
+   );
+ 
+   const handleCreateManagedRepo = useCallback(
+@@ -854,6 +1075,266 @@
+     navigate(buildSettingsPath(activeRepo.id));
+   }, [activeRepo, navigate]);
+ 
++  const handleOpenHistory = useCallback(() => {
++    if (!activeRepo || !activeFilePath) {
++      return;
++    }
++
++    navigate(buildHistoryPath(activeRepo.id, activeFilePath));
++  }, [activeFilePath, activeRepo, navigate]);
++
++  const handleHistoryCommitSelection = useCallback((commitHash: string) => {
++    setFileHistoryState((current) => ({
++      ...current,
++      selectedCommitHash: commitHash,
++      diff: null,
++      diffErrorMessage: null
++    }));
++  }, []);
++
++  const handleBranchDraftChange = useCallback((nextValue: string) => {
++    setBranchPanelState((current) => ({
++      ...current,
++      draftBranchName: nextValue
++    }));
++  }, []);
++
++  const handleCreateBranch = useCallback(async () => {
++    if (!activeRepo) {
++      return;
++    }
++
++    const branchName = branchPanelState.draftBranchName.trim();
++    if (!branchName) {
++      setBranchPanelState((current) => ({
++        ...current,
++        errorMessage: 'Branch name cannot be empty.'
++      }));
++      return;
++    }
++
++    setBranchPanelState((current) => ({
++      ...current,
++      isLoading: true,
++      errorMessage: null
++    }));
++
++    try {
++      await gitClient.repoBranchCreate(activeRepo.rootPath, branchName, true);
++      await Promise.all([
++        refreshBranches(activeRepo.rootPath),
++        refreshRepoStatus(activeRepo.rootPath),
++        refreshRepoFiles(activeRepo.rootPath)
++      ]);
++
++      if (route.kind === 'workspace' && activeFilePath) {
++        await loadTab(activeRepo.rootPath, activeFilePath);
++      }
++
++      if (route.kind === 'history' && historyFilePath) {
++        await loadFileHistory(activeRepo.rootPath, historyFilePath);
++      }
++
++      setLastAction(`Switched to branch ${branchName}`);
++    } catch (error) {
++      setBranchPanelState((current) => ({
++        ...current,
++        isLoading: false,
++        errorMessage: summarizeError(error)
++      }));
++    }
++  }, [
++    activeFilePath,
++    activeRepo,
++    branchPanelState.draftBranchName,
++    historyFilePath,
++    loadFileHistory,
++    loadTab,
++    refreshBranches,
++    refreshRepoFiles,
++    refreshRepoStatus,
++    route.kind
++  ]);
++
++  const handleSwitchBranch = useCallback(
++    async (branchName: string) => {
++      if (!activeRepo) {
++        return;
++      }
++
++      setBranchPanelState((current) => ({
++        ...current,
++        isLoading: true,
++        errorMessage: null
++      }));
++
++      try {
++        await gitClient.repoBranchSwitch(activeRepo.rootPath, branchName);
++        await Promise.all([
++          refreshBranches(activeRepo.rootPath),
++          refreshRepoStatus(activeRepo.rootPath),
++          refreshRepoFiles(activeRepo.rootPath)
++        ]);
++
++        if (route.kind === 'workspace' && activeFilePath) {
++          await loadTab(activeRepo.rootPath, activeFilePath);
++        }
++
++        if (route.kind === 'history' && historyFilePath) {
++          await loadFileHistory(activeRepo.rootPath, historyFilePath);
++        }
++
++        setLastAction(`Switched to branch ${branchName}`);
++      } catch (error) {
++        setBranchPanelState((current) => ({
++          ...current,
++          isLoading: false,
++          errorMessage: summarizeError(error)
++        }));
++      }
++    },
++    [
++      activeFilePath,
++      activeRepo,
++      historyFilePath,
++      loadFileHistory,
++      loadTab,
++      refreshBranches,
++      refreshRepoFiles,
++      refreshRepoStatus,
++      route.kind
++    ]
++  );
++
++  const handlePull = useCallback(async () => {
++    if (!activeRepo) {
++      return;
++    }
++
++    setBranchPanelState((current) => ({
++      ...current,
++      isPulling: true,
++      errorMessage: null
++    }));
++
++    try {
++      const response = await gitClient.repoPull(activeRepo.rootPath);
++      await Promise.all([
++        refreshRepoStatus(activeRepo.rootPath),
++        refreshRepoFiles(activeRepo.rootPath),
++        refreshBranches(activeRepo.rootPath)
++      ]);
++
++      if (route.kind === 'workspace' && activeFilePath) {
++        await loadTab(activeRepo.rootPath, activeFilePath);
++      }
++
++      if (route.kind === 'history' && historyFilePath) {
++        await loadFileHistory(activeRepo.rootPath, historyFilePath);
++      }
++
++      setLastAction(`Pull (${response.branch}): ${response.message}`);
++      setBranchPanelState((current) => ({
++        ...current,
++        isPulling: false
++      }));
++    } catch (error) {
++      setBranchPanelState((current) => ({
++        ...current,
++        isPulling: false,
++        errorMessage: summarizeError(error)
++      }));
++    }
++  }, [
++    activeFilePath,
++    activeRepo,
++    historyFilePath,
++    loadFileHistory,
++    loadTab,
++    refreshBranches,
++    refreshRepoFiles,
++    refreshRepoStatus,
++    route.kind
++  ]);
++
++  const handlePush = useCallback(async () => {
++    if (!activeRepo) {
++      return;
++    }
++
++    setBranchPanelState((current) => ({
++      ...current,
++      isPushing: true,
++      errorMessage: null
++    }));
++
++    try {
++      const response = await gitClient.repoPush(activeRepo.rootPath);
++      if (response.status === 'rejected_non_fast_forward') {
++        setBranchPanelState((current) => ({
++          ...current,
++          isPushing: false,
++          errorMessage: response.remediation ?? response.message
++        }));
++        setLastAction(response.message);
++        return;
++      }
++
++      setLastAction(`Push (${response.branch}): ${response.message}`);
++      setBranchPanelState((current) => ({
++        ...current,
++        isPushing: false
++      }));
++    } catch (error) {
++      setBranchPanelState((current) => ({
++        ...current,
++        isPushing: false,
++        errorMessage: summarizeError(error)
++      }));
++    }
++  }, [activeRepo]);
++
++  const handleCommit = useCallback(async () => {
++    if (!activeRepo) {
++      return;
++    }
++
++    const normalizedMessage = manualCommitMessage.trim();
++    if (!normalizedMessage) {
++      setLastAction('Commit message cannot be empty.');
++      return;
++    }
++
++    setIsCommitting(true);
++    try {
++      const commit = await gitClient.repoCommit(activeRepo.rootPath, normalizedMessage);
++      await Promise.all([
++        refreshRepoStatus(activeRepo.rootPath),
++        refreshRepoFiles(activeRepo.rootPath),
++        refreshBranches(activeRepo.rootPath)
++      ]);
++
++      if (route.kind === 'history' && historyFilePath) {
++        await loadFileHistory(activeRepo.rootPath, historyFilePath, commit.hash);
++      }
++
++      setLastAction(`Committed ${commit.hash.slice(0, 8)}: ${commit.message}`);
++    } catch (error) {
++      setLastAction(`Commit failed: ${summarizeError(error)}`);
++    } finally {
++      setIsCommitting(false);
++    }
++  }, [
++    activeRepo,
++    historyFilePath,
++    loadFileHistory,
++    manualCommitMessage,
++    refreshBranches,
++    refreshRepoFiles,
++    refreshRepoStatus,
++    route.kind
++  ]);
++
+   const handlePreviewThemeSelection = useCallback((themeKey: string) => {
+     setThemePreviewKey(themeKey);
+     const nextTheme = getThemeByKey(themeKey);
+@@ -1174,6 +1655,73 @@
+     );
+   }
+ 
++  if (route.kind === 'history') {
++    return (
++      <main className="workspace-layout">
++        <header className="workspace-header">
++          <div>
++            <h1>{activeRepo.label} History</h1>
++            <p>{activeRepo.rootPath}</p>
++            <p>File: {route.filePath}</p>
++          </div>
++          <div className="workspace-header-actions">
++            <button
++              type="button"
++              className="button-secondary"
++              onClick={() => navigate(buildWorkspacePath(activeRepo.id, route.filePath), true)}
++            >
++              Back to file
++            </button>
++            <button type="button" className="button-secondary" onClick={() => navigate('/welcome')}>
++              Back to welcome
++            </button>
++          </div>
++        </header>
++
++        <section className="history-layout">
++          <BranchSwitcher
++            branches={branchPanelState.branches}
++            isLoading={branchPanelState.isLoading}
++            errorMessage={branchPanelState.errorMessage}
++            isPushing={branchPanelState.isPushing}
++            isPulling={branchPanelState.isPulling}
++            draftBranchName={branchPanelState.draftBranchName}
++            onDraftBranchNameChange={handleBranchDraftChange}
++            onCreateBranch={handleCreateBranch}
++            onSwitchBranch={handleSwitchBranch}
++            onRefreshBranches={() => void refreshBranches(activeRepo.rootPath)}
++            onPush={() => void handlePush()}
++            onPull={() => void handlePull()}
++          />
++
++          <CommitList
++            commits={fileHistoryState.commits}
++            isLoading={fileHistoryState.isLoading}
++            errorMessage={fileHistoryState.errorMessage}
++            selectedCommitHash={fileHistoryState.selectedCommitHash}
++            onSelectCommit={handleHistoryCommitSelection}
++          />
++
++          <DiffViewer
++            diff={fileHistoryState.diff}
++            isLoading={fileHistoryState.diffIsLoading}
++            errorMessage={fileHistoryState.diffErrorMessage}
++          />
++        </section>
++
++        <StatusBar
++          repoLabel={activeRepo.label}
++          branch={repoStatus?.branch ?? null}
++          detachedHead={repoStatus?.detachedHead ?? false}
++          hasConflicts={repoStatus?.hasConflicts ?? false}
++          changedFiles={repoStatus?.entries.length ?? 0}
++          activeFileState={describeActiveFileState(repoStatus, route.filePath)}
++          lastAction={lastAction}
++        />
++      </main>
++    );
++  }
++
+   if (route.kind === 'settings') {
+     const selectedThemeKey = themePreviewKey ?? activeRepoThemeOverride ?? systemThemeKey;
+     const selectedTheme =
+@@ -1317,6 +1865,18 @@
+           <p>Editor mode: {EDITOR_MODE_LABELS[activeEditorMode]}</p>
+         </div>
+         <div className="workspace-header-actions">
++          <div className="commit-controls">
++            <input
++              type="text"
++              value={manualCommitMessage}
++              onChange={(event) => setManualCommitMessage(event.target.value)}
++              placeholder="Commit message"
++              aria-label="Commit message"
++            />
++            <button type="button" onClick={() => void handleCommit()} disabled={isCommitting}>
++              {isCommitting ? 'Committing...' : 'Commit'}
++            </button>
++          </div>
+           <div className="mode-toggle-group" role="radiogroup" aria-label="Workspace editing mode">
+             {EDITOR_MODE_OPTIONS.map((modeOption) => {
+               const selected = activeEditorMode === modeOption.value;
+@@ -1334,6 +1894,14 @@
+               );
+             })}
+           </div>
++          <button
++            type="button"
++            className="button-secondary"
++            onClick={handleOpenHistory}
++            disabled={!activeFilePath}
++          >
++            File history
++          </button>
+           <button type="button" className="button-secondary" onClick={handleOpenSettings}>
+             Theme settings
+           </button>
+@@ -1353,6 +1921,20 @@
+         />
+ 
+         <section className="workspace-main">
++          <BranchSwitcher
++            branches={branchPanelState.branches}
++            isLoading={branchPanelState.isLoading}
++            errorMessage={branchPanelState.errorMessage}
++            isPushing={branchPanelState.isPushing}
++            isPulling={branchPanelState.isPulling}
++            draftBranchName={branchPanelState.draftBranchName}
++            onDraftBranchNameChange={handleBranchDraftChange}
++            onCreateBranch={handleCreateBranch}
++            onSwitchBranch={handleSwitchBranch}
++            onRefreshBranches={() => void refreshBranches(activeRepo.rootPath)}
++            onPush={() => void handlePush()}
++            onPull={() => void handlePull()}
++          />
+           <TabBar tabs={workspaceTabs} onSelect={handleSelectTab} onClose={handleCloseTab} />
+           <EditorPane
+             filePath={activeFilePath}
+diff --git a/apps/app-shell/src/components/DiffViewer.tsx b/apps/app-shell/src/components/DiffViewer.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..3a25fe19d5914736104df89a8b763788fad030fd
+--- /dev/null
++++ b/apps/app-shell/src/components/DiffViewer.tsx
+@@ -0,0 +1,39 @@
++import { FileDiffResponse } from '../gitClient';
++
++export interface DiffViewerProps {
++  diff: FileDiffResponse | null;
++  isLoading: boolean;
++  errorMessage: string | null;
++}
++
++export function DiffViewer({ diff, isLoading, errorMessage }: DiffViewerProps) {
++  return (
++    <section className="history-diff-viewer" aria-label="File diff viewer">
++      <header className="panel-header">
++        <h2>Diff</h2>
++      </header>
++
++      {isLoading ? <p className="panel-state">Loading diff...</p> : null}
++      {!isLoading && errorMessage ? <p className="panel-state panel-state-error">{errorMessage}</p> : null}
++      {!isLoading && !errorMessage && !diff ? (
++        <p className="panel-state">Select a commit to view the file diff.</p>
++      ) : null}
++
++      {!isLoading && !errorMessage && diff ? (
++        <div className="diff-content">
++          <p className="panel-state">
++            Commit <code>{diff.commitHash.slice(0, 8)}</code>{' '}
++            {diff.previousCommitHash ? (
++              <>
++                against parent <code>{diff.previousCommitHash.slice(0, 8)}</code>
++              </>
++            ) : (
++              '(initial revision)'
++            )}
++          </p>
++          <pre className="diff-patch">{diff.patch}</pre>
++        </div>
++      ) : null}
++    </section>
++  );
++}
+diff --git a/apps/app-shell/src/gitClient.ts b/apps/app-shell/src/gitClient.ts
+index fa5dca92adf5fe6f1b4a236a56089581742613d5..96de291ffdd9359f06dcbe3ae1f1596515c3cc49
+--- a/apps/app-shell/src/gitClient.ts
++++ b/apps/app-shell/src/gitClient.ts
+@@ -28,6 +28,53 @@
+   entries: RepoStatusEntry[];
+ }
+ 
++export interface CommitResponse {
++  hash: string;
++  message: string;
++  changedFiles: string[];
++}
++
++export interface CommitLogEntry {
++  hash: string;
++  message: string;
++  author: string;
++  timestamp: number;
++  changedFiles: string[];
++}
++
++export interface RepoBranch {
++  name: string;
++  isCurrent: boolean;
++}
++
++export interface RepoBranchChangeResponse {
++  currentBranch: string;
++}
++
++export type RepoPushStatus = 'pushed' | 'rejected_non_fast_forward';
++
++export interface RepoPushResponse {
++  status: RepoPushStatus;
++  branch: string;
++  message: string;
++  remediation: string | null;
++}
++
++export type RepoPullStatus = 'fast_forwarded' | 'up_to_date' | 'manual_merge_required';
++
++export interface RepoPullResponse {
++  status: RepoPullStatus;
++  branch: string;
++  message: string;
++}
++
++export interface FileDiffResponse {
++  filePath: string;
++  commitHash: string;
++  previousCommitHash: string | null;
++  patch: string;
++}
++
+ export interface AutoCommitConfig {
+   enabled: boolean;
+   debounceMs: number;
+@@ -49,6 +96,7 @@
+ export interface GitClient {
+   repoOpen(path: string): Promise<RepoInfo>;
+   repoInit(path: string): Promise<RepoInfo>;
++  repoClone(remoteUrl: string, destinationPath: string): Promise<RepoInfo>;
+   repoFiles(repoPath: string): Promise<string[]>;
+   fileRead(repoPath: string, filePath: string): Promise<FileReadResponse>;
+   fileWrite(
+@@ -64,6 +112,19 @@
+     autoCommit?: AutoCommitConfig
+   ): Promise<FileWriteResponse>;
+   repoStatus(repoPath: string): Promise<RepoStatusResponse>;
++  repoCommit(repoPath: string, message: string): Promise<CommitResponse>;
++  repoLog(repoPath: string, limit?: number): Promise<CommitLogEntry[]>;
++  repoFileLog(repoPath: string, filePath: string, limit?: number): Promise<CommitLogEntry[]>;
++  repoFileDiff(repoPath: string, filePath: string, commitHash: string): Promise<FileDiffResponse>;
++  repoPull(repoPath: string): Promise<RepoPullResponse>;
++  repoPush(repoPath: string): Promise<RepoPushResponse>;
++  repoBranchList(repoPath: string): Promise<RepoBranch[]>;
++  repoBranchCreate(
++    repoPath: string,
++    branchName: string,
++    switchAfterCreate?: boolean
++  ): Promise<RepoBranchChangeResponse>;
++  repoBranchSwitch(repoPath: string, branchName: string): Promise<RepoBranchChangeResponse>;
+ }
+ 
+ interface RawRepoInfo {
+@@ -84,11 +145,66 @@
+   entries: RepoStatusEntry[];
+ }
+ 
++interface RawCommitResponse {
++  hash: string;
++  message: string;
++  changed_files: string[];
++}
++
++interface RawCommitLogEntry {
++  hash: string;
++  message: string;
++  author: string;
++  timestamp: number;
++  changed_files: string[];
++}
++
++interface RawRepoBranch {
++  name: string;
++  is_current: boolean;
++}
++
++interface RawRepoBranchChangeResponse {
++  current_branch: string;
++}
++
++interface RawRepoPushResponse {
++  status: RepoPushStatus;
++  branch: string;
++  message: string;
++  remediation: string | null;
++}
++
++interface RawRepoPullResponse {
++  status: RepoPullStatus;
++  branch: string;
++  message: string;
++}
++
++interface RawFileDiffResponse {
++  file_path: string;
++  commit_hash: string;
++  previous_commit_hash: string | null;
++  patch: string;
++}
++
++interface MockCommit {
++  hash: string;
++  message: string;
++  author: string;
++  timestamp: number;
++  changedFiles: string[];
++  filePatches: Record<string, string>;
++}
++
+ interface MockRepo {
+-  branch: string | null;
++  branch: string;
+   detachedHead: boolean;
+   files: Record<string, string>;
+   dirtyFiles: string[];
++  branches: string[];
++  commits: MockCommit[];
++  remoteUrl: string | null;
+ }
+ 
+ interface MockState {
+@@ -127,6 +243,63 @@
+   };
+ }
+ 
++function mapCommit(raw: RawCommitResponse): CommitResponse {
++  return {
++    hash: raw.hash,
++    message: raw.message,
++    changedFiles: raw.changed_files
++  };
++}
++
++function mapCommitLogEntry(raw: RawCommitLogEntry): CommitLogEntry {
++  return {
++    hash: raw.hash,
++    message: raw.message,
++    author: raw.author,
++    timestamp: raw.timestamp,
++    changedFiles: raw.changed_files
++  };
++}
++
++function mapRepoBranch(raw: RawRepoBranch): RepoBranch {
++  return {
++    name: raw.name,
++    isCurrent: raw.is_current
++  };
++}
++
++function mapRepoBranchChange(raw: RawRepoBranchChangeResponse): RepoBranchChangeResponse {
++  return {
++    currentBranch: raw.current_branch
++  };
++}
++
++function mapRepoPush(raw: RawRepoPushResponse): RepoPushResponse {
++  return {
++    status: raw.status,
++    branch: raw.branch,
++    message: raw.message,
++    remediation: raw.remediation
++  };
++}
++
++function mapRepoPull(raw: RawRepoPullResponse): RepoPullResponse {
++  return {
++    status: raw.status,
++    branch: raw.branch,
++    message: raw.message
++  };
++}
++
++function mapFileDiff(raw: RawFileDiffResponse): FileDiffResponse {
++  return {
++    filePath: raw.file_path,
++    commitHash: raw.commit_hash,
++    previousCommitHash: raw.previous_commit_hash,
++    patch: raw.patch
++  };
++}
++
+ function normalizeRelativePath(filePath: string): string {
+   const pieces = filePath
+     .replace(/\\/g, '/')
+@@ -187,6 +360,15 @@
+       return mapRepoInfo(await invokeCommand<RawRepoInfo>('repo_init', { path }));
+     },
+ 
++    async repoClone(remoteUrl, destinationPath) {
++      return mapRepoInfo(
++        await invokeCommand<RawRepoInfo>('repo_clone', {
++          remoteUrl,
++          destinationPath
++        })
++      );
++    },
++
+     async repoFiles(repoPath) {
+       return invokeCommand<string[]>('repo_files', { repoPath });
+     },
+@@ -240,6 +422,66 @@
+ 
+     async repoStatus(repoPath) {
+       return mapRepoStatus(await invokeCommand<RawRepoStatusResponse>('repo_status', { repoPath }));
++    },
++
++    async repoCommit(repoPath, message) {
++      return mapCommit(await invokeCommand<RawCommitResponse>('repo_commit', { repoPath, message }));
++    },
++
++    async repoLog(repoPath, limit) {
++      const entries = await invokeCommand<RawCommitLogEntry[]>('repo_log', { repoPath, limit });
++      return entries.map(mapCommitLogEntry);
++    },
++
++    async repoFileLog(repoPath, filePath, limit) {
++      const entries = await invokeCommand<RawCommitLogEntry[]>('repo_file_log', {
++        repoPath,
++        filePath: normalizeRelativePath(filePath),
++        limit
++      });
++      return entries.map(mapCommitLogEntry);
++    },
++
++    async repoFileDiff(repoPath, filePath, commitHash) {
++      return mapFileDiff(
++        await invokeCommand<RawFileDiffResponse>('repo_file_diff', {
++          repoPath,
++          filePath: normalizeRelativePath(filePath),
++          commitHash
++        })
++      );
++    },
++
++    async repoPull(repoPath) {
++      return mapRepoPull(await invokeCommand<RawRepoPullResponse>('repo_pull', { repoPath }));
++    },
++
++    async repoPush(repoPath) {
++      return mapRepoPush(await invokeCommand<RawRepoPushResponse>('repo_push', { repoPath }));
++    },
++
++    async repoBranchList(repoPath) {
++      const branches = await invokeCommand<RawRepoBranch[]>('repo_branch_list', { repoPath });
++      return branches.map(mapRepoBranch);
++    },
++
++    async repoBranchCreate(repoPath, branchName, switchAfterCreate = true) {
++      return mapRepoBranchChange(
++        await invokeCommand<RawRepoBranchChangeResponse>('repo_branch_create', {
++          repoPath,
++          branchName,
++          switchAfterCreate
++        })
++      );
++    },
++
++    async repoBranchSwitch(repoPath, branchName) {
++      return mapRepoBranchChange(
++        await invokeCommand<RawRepoBranchChangeResponse>('repo_branch_switch', {
++          repoPath,
++          branchName
++        })
++      );
+     }
+   };
+ }
+@@ -249,7 +491,14 @@
+     branch: repo.branch,
+     detachedHead: repo.detachedHead,
+     files: { ...repo.files },
+-    dirtyFiles: [...repo.dirtyFiles]
++    dirtyFiles: [...repo.dirtyFiles],
++    branches: [...repo.branches],
++    commits: repo.commits.map((commit) => ({
++      ...commit,
++      changedFiles: [...commit.changedFiles],
++      filePatches: { ...commit.filePatches }
++    })),
++    remoteUrl: repo.remoteUrl
+   };
+ }
+ 
+@@ -263,7 +512,10 @@
+           'README.md': DEMO_REPO_MARKDOWN,
+           'docs/spec.md': DEMO_SPEC_MARKDOWN
+         },
+-        dirtyFiles: []
++        dirtyFiles: [],
++        branches: ['main'],
++        commits: [],
++        remoteUrl: null
+       }
+     }
+   };
+@@ -287,19 +539,76 @@
+ 
+     const sanitizedRepos: Record<string, MockRepo> = {};
+     for (const [path, repo] of Object.entries(parsed.repos)) {
+-      if (
+-        typeof path !== 'string' ||
+-        !repo ||
+-        typeof repo !== 'object' ||
+-        typeof repo.branch !== 'string' && repo.branch !== null ||
+-        typeof repo.detachedHead !== 'boolean' ||
+-        !repo.files ||
+-        !repo.dirtyFiles
+-      ) {
++      if (typeof path !== 'string' || !repo || typeof repo !== 'object') {
+         continue;
+       }
+ 
+-      sanitizedRepos[path] = cloneMockRepo(repo as MockRepo);
++      const branch = typeof repo.branch === 'string' && repo.branch ? repo.branch : 'main';
++      const detachedHead = typeof repo.detachedHead === 'boolean' ? repo.detachedHead : false;
++      const files: Record<string, string> =
++        repo.files && typeof repo.files === 'object'
++          ? Object.fromEntries(
++              Object.entries(repo.files as Record<string, unknown>).filter(
++                ([filePath, value]) => typeof filePath === 'string' && typeof value === 'string'
++              )
++            ) as Record<string, string>
++          : {};
++      const dirtyFiles = Array.isArray(repo.dirtyFiles)
++        ? repo.dirtyFiles.filter((entry): entry is string => typeof entry === 'string')
++        : [];
++      const branches = Array.isArray(repo.branches)
++        ? repo.branches.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)
++        : [branch];
++      const commits = Array.isArray(repo.commits)
++        ? repo.commits
++            .map((entry) => {
++              if (!entry || typeof entry !== 'object') {
++                return null;
++              }
++
++              const hash = typeof entry.hash === 'string' ? entry.hash : '';
++              const message = typeof entry.message === 'string' ? entry.message : '';
++              const author = typeof entry.author === 'string' ? entry.author : 'Hyperdoc Mock <mock@hyperdoc.local>';
++              const timestamp =
++                typeof entry.timestamp === 'number' ? entry.timestamp : Math.floor(Date.now() / 1000);
++              const changedFiles = Array.isArray(entry.changedFiles)
++                ? entry.changedFiles.filter((value): value is string => typeof value === 'string')
++                : [];
++              const filePatches: Record<string, string> =
++                entry.filePatches && typeof entry.filePatches === 'object'
++                  ? Object.fromEntries(
++                      Object.entries(entry.filePatches as Record<string, unknown>).filter(
++                        ([filePath, patch]) => typeof filePath === 'string' && typeof patch === 'string'
++                      )
++                    ) as Record<string, string>
++                  : {};
++
++              if (!hash || !message) {
++                return null;
++              }
++
++              return {
++                hash,
++                message,
++                author,
++                timestamp,
++                changedFiles,
++                filePatches
++              } satisfies MockCommit;
++            })
++            .filter((entry): entry is MockCommit => entry !== null)
++        : [];
++      const remoteUrl = typeof repo.remoteUrl === 'string' ? repo.remoteUrl : null;
++
++      sanitizedRepos[path] = {
++        branch,
++        detachedHead,
++        files,
++        dirtyFiles,
++        branches: Array.from(new Set([branch, ...branches])),
++        commits,
++        remoteUrl
++      };
+     }
+ 
+     if (!sanitizedRepos[DEMO_REPO_PATH]) {
+@@ -345,6 +654,23 @@
+     persistMockState(state);
+   }
+ 
++  function buildMockPatch(filePath: string, contents: string): string {
++    const normalizedContent = contents.endsWith('\n') ? contents : `${contents}\n`;
++    const prefixed = normalizedContent
++      .split('\n')
++      .filter((line, index, lines) => !(index === lines.length - 1 && line === ''))
++      .map((line) => `+${line}`)
++      .join('\n');
++    return `diff --git a/${filePath} b/${filePath}\n--- a/${filePath}\n+++ b/${filePath}\n@@\n${prefixed}\n`;
++  }
++
++  function normalizeLimit(limit: number | undefined): number {
++    if (typeof limit !== 'number' || Number.isNaN(limit)) {
++      return 50;
++    }
++    return Math.max(0, Math.floor(limit));
++  }
++
+   return {
+     async repoOpen(path) {
+       const repo = requireRepo(path);
+@@ -369,7 +695,10 @@
+         branch: 'main',
+         detachedHead: false,
+         files: {},
+-        dirtyFiles: []
++        dirtyFiles: [],
++        branches: ['main'],
++        commits: [],
++        remoteUrl: null
+       };
+ 
+       updateRepo(path, repo);
+@@ -381,6 +710,40 @@
+       };
+     },
+ 
++    async repoClone(remoteUrl, destinationPath) {
++      if (state.repos[destinationPath]) {
++        throw new GitClientError(`Repository already exists at ${destinationPath}`, 'UNKNOWN');
++      }
++
++      const sourceRepo = state.repos[remoteUrl];
++      const baseRepo: MockRepo = sourceRepo
++        ? cloneMockRepo(sourceRepo)
++        : {
++            branch: 'main',
++            detachedHead: false,
++            files: {
++              'README.md': `# Cloned Workspace\n\nRemote: ${remoteUrl}\n`,
++              'docs/spec.md': '# Specification\n\n- [ ] Describe cloned project goals\n'
++            },
++            dirtyFiles: [],
++            branches: ['main'],
++            commits: [],
++            remoteUrl
++          };
++
++      updateRepo(destinationPath, {
++        ...baseRepo,
++        dirtyFiles: [],
++        remoteUrl
++      });
++
++      return {
++        rootPath: destinationPath,
++        currentBranch: baseRepo.branch,
++        detachedHead: baseRepo.detachedHead
++      };
++    },
++
+     async repoFiles(repoPath) {
+       const repo = requireRepo(repoPath);
+       return Object.keys(repo.files)
+@@ -457,6 +820,158 @@
+             states: ['working_tree_modified']
+           }))
+       };
++    },
++
++    async repoCommit(repoPath, message) {
++      const repo = requireRepo(repoPath);
++      const normalizedMessage = message.trim();
++      if (!normalizedMessage) {
++        throw new GitClientError('Commit message cannot be empty.', 'UNKNOWN');
++      }
++      if (repo.dirtyFiles.length === 0) {
++        throw new GitClientError('No changes available to commit.', 'UNKNOWN');
++      }
++
++      const timestamp = Math.floor(Date.now() / 1000);
++      const changedFiles = [...repo.dirtyFiles].sort();
++      const filePatches: Record<string, string> = {};
++      changedFiles.forEach((filePath) => {
++        filePatches[filePath] = buildMockPatch(filePath, repo.files[filePath] ?? '');
++      });
++
++      const commit: MockCommit = {
++        hash: `mock-${timestamp.toString(16)}-${Math.random().toString(16).slice(2, 10)}`,
++        message: normalizedMessage,
++        author: 'Hyperdoc Mock <mock@hyperdoc.local>',
++        timestamp,
++        changedFiles,
++        filePatches
++      };
++
++      updateRepo(repoPath, {
++        ...repo,
++        dirtyFiles: [],
++        commits: [commit, ...repo.commits]
++      });
++
++      return {
++        hash: commit.hash,
++        message: commit.message,
++        changedFiles: commit.changedFiles
++      };
++    },
++
++    async repoLog(repoPath, limit) {
++      const repo = requireRepo(repoPath);
++      return repo.commits.slice(0, normalizeLimit(limit)).map((commit) => ({
++        hash: commit.hash,
++        message: commit.message,
++        author: commit.author,
++        timestamp: commit.timestamp,
++        changedFiles: [...commit.changedFiles]
++      }));
++    },
++
++    async repoFileLog(repoPath, filePath, limit) {
++      const repo = requireRepo(repoPath);
++      const normalized = normalizeRelativePath(filePath);
++      return repo.commits
++        .filter((commit) => commit.changedFiles.includes(normalized))
++        .slice(0, normalizeLimit(limit))
++        .map((commit) => ({
++          hash: commit.hash,
++          message: commit.message,
++          author: commit.author,
++          timestamp: commit.timestamp,
++          changedFiles: [...commit.changedFiles]
++        }));
++    },
++
++    async repoFileDiff(repoPath, filePath, commitHash) {
++      const repo = requireRepo(repoPath);
++      const normalized = normalizeRelativePath(filePath);
++      const commit = repo.commits.find((entry) => entry.hash === commitHash);
++      if (!commit) {
++        throw new GitClientError(`Commit not found: ${commitHash}`, 'UNKNOWN');
++      }
++
++      return {
++        filePath: normalized,
++        commitHash: commit.hash,
++        previousCommitHash: null,
++        patch:
++          commit.filePatches[normalized] ??
++          `No textual diff for ${normalized} in commit ${commit.hash}.`
++      };
++    },
++
++    async repoPull(repoPath) {
++      const repo = requireRepo(repoPath);
++      return {
++        status: 'up_to_date',
++        branch: repo.branch,
++        message: 'Already up to date with origin.'
++      };
++    },
++
++    async repoPush(repoPath) {
++      const repo = requireRepo(repoPath);
++      return {
++        status: 'pushed',
++        branch: repo.branch,
++        message: 'Pushed local commits to origin.',
++        remediation: null
++      };
++    },
++
++    async repoBranchList(repoPath) {
++      const repo = requireRepo(repoPath);
++      return repo.branches
++        .slice()
++        .sort()
++        .map((name) => ({
++          name,
++          isCurrent: name === repo.branch
++        }));
++    },
++
++    async repoBranchCreate(repoPath, branchName, switchAfterCreate = true) {
++      const repo = requireRepo(repoPath);
++      const normalizedBranchName = branchName.trim();
++      if (!normalizedBranchName) {
++        throw new GitClientError('Branch name cannot be empty.', 'UNKNOWN');
++      }
++      if (repo.branches.includes(normalizedBranchName)) {
++        throw new GitClientError(`Branch ${normalizedBranchName} already exists.`, 'UNKNOWN');
++      }
++
++      const nextBranch = switchAfterCreate ? normalizedBranchName : repo.branch;
++      updateRepo(repoPath, {
++        ...repo,
++        branch: nextBranch,
++        branches: [...repo.branches, normalizedBranchName]
++      });
++
++      return {
++        currentBranch: nextBranch
++      };
++    },
++
++    async repoBranchSwitch(repoPath, branchName) {
++      const repo = requireRepo(repoPath);
++      const normalizedBranchName = branchName.trim();
++      if (!repo.branches.includes(normalizedBranchName)) {
++        throw new GitClientError(`Branch ${normalizedBranchName} does not exist.`, 'UNKNOWN');
++      }
++
++      updateRepo(repoPath, {
++        ...repo,
++        branch: normalizedBranchName
++      });
++
++      return {
++        currentBranch: normalizedBranchName
++      };
+     }
+   };
+ }
+diff --git a/apps/app-shell/src/styles.css b/apps/app-shell/src/styles.css
+index 6db839e98496ec6228601e1d471aae098b98f237..f802909f5ac5864b9068749386dcbc48b3b9160d
+--- a/apps/app-shell/src/styles.css
++++ b/apps/app-shell/src/styles.css
+@@ -265,7 +265,7 @@
+ 
+ .workspace-main {
+   display: grid;
+-  grid-template-rows: auto 1fr;
++  grid-template-rows: auto auto 1fr;
+   overflow: hidden;
+ }
+ 
+@@ -759,6 +759,107 @@
+   font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
+ }
+ 
++.commit-controls {
++  display: inline-flex;
++  gap: 0.45rem;
++  align-items: center;
++}
++
++.commit-controls input {
++  width: min(280px, 45vw);
++}
++
++.branch-switcher {
++  border: 1px solid var(--line-200);
++  border-radius: 0.85rem;
++  background: var(--surface-panel-strong);
++  display: grid;
++  gap: 0.6rem;
++  padding: 0.6rem;
++}
++
++.branch-switcher-actions {
++  display: flex;
++  gap: 0.45rem;
++}
++
++.branch-create-row {
++  display: grid;
++  gap: 0.45rem;
++  grid-template-columns: minmax(0, 1fr) auto;
++}
++
++.branch-list,
++.commit-list-items {
++  list-style: none;
++  margin: 0;
++  padding: 0;
++  display: grid;
++  gap: 0.35rem;
++}
++
++.branch-item,
++.commit-item {
++  width: 100%;
++  border: 1px solid var(--line-200);
++  border-radius: 0.65rem;
++  background: var(--surface-panel-strong);
++  color: var(--ink-700);
++  text-align: left;
++}
++
++.branch-item-active,
++.commit-item-active {
++  border-color: var(--tab-active-border);
++  background: var(--tab-active-bg);
++  color: var(--ink-900);
++}
++
++.commit-item {
++  display: grid;
++  gap: 0.2rem;
++}
++
++.history-layout {
++  min-height: 0;
++  display: grid;
++  gap: 0.8rem;
++  grid-template-columns: minmax(0, 260px) minmax(0, 330px) minmax(0, 1fr);
++}
++
++.history-commit-list,
++.history-diff-viewer {
++  border: 1px solid var(--line-200);
++  border-radius: 1rem;
++  background: var(--surface-panel);
++  min-height: 0;
++  overflow: auto;
++  padding: 0.6rem;
++  display: grid;
++  gap: 0.6rem;
++  align-content: start;
++}
++
++.diff-content {
++  display: grid;
++  gap: 0.6rem;
++  min-height: 0;
++}
++
++.diff-patch {
++  margin: 0;
++  border: 1px solid var(--line-200);
++  border-radius: 0.7rem;
++  background: #0f1720;
++  color: #e4edf7;
++  padding: 0.7rem;
++  font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
++  font-size: 0.82rem;
++  line-height: 1.45;
++  white-space: pre-wrap;
++  overflow: auto;
++}
++
+ .status-bar {
+   border: 1px solid var(--line-200);
+   border-radius: 1rem;
+@@ -783,6 +884,10 @@
+   .theme-grid {
+     grid-template-columns: repeat(2, minmax(0, 1fr));
+   }
++
++  .history-layout {
++    grid-template-columns: minmax(0, 1fr);
++  }
+ }
+ 
+ @media (max-width: 760px) {
+@@ -815,4 +920,16 @@
+   .theme-grid {
+     grid-template-columns: 1fr;
+   }
++
++  .commit-controls {
++    width: 100%;
++  }
++
++  .commit-controls input {
++    width: 100%;
++  }
++
++  .branch-create-row {
++    grid-template-columns: 1fr;
++  }
+ }
+diff --git a/apps/desktop/src-tauri/src/git_layer.rs b/apps/desktop/src-tauri/src/git_layer.rs
+index 763635a0d8c46c57c069a91f320d62b119d1abb3..607d451a7b0b4198581aef3c973ccff703e071c5
+--- a/apps/desktop/src-tauri/src/git_layer.rs
++++ b/apps/desktop/src-tauri/src/git_layer.rs
+@@ -1,4 +1,7 @@
+-use git2::{Commit, DiffOptions, IndexAddOption, Repository, Signature, Status, StatusOptions};
++use git2::{
++    build::CheckoutBuilder, BranchType, Commit, DiffFormat, DiffOptions, IndexAddOption,
++    Repository, Signature, Status, StatusOptions,
++};
+ use serde::{Deserialize, Serialize};
+ use std::collections::{BTreeSet, HashMap};
+ use std::fs;
+@@ -9,6 +12,9 @@
+ 
+ const DEFAULT_AUTO_COMMIT_DEBOUNCE_MS: u64 = 500;
+ const DEFAULT_AUTO_COMMIT_MESSAGE_TEMPLATE: &str = "Auto-save {{file_path}} at {{timestamp}}";
++const DEFAULT_REPO_LOG_LIMIT: usize = 50;
++const DEFAULT_REMOTE_NAME: &str = "origin";
++const NON_FAST_FORWARD_REMEDIATION: &str = "Pull the latest remote commits, rebase or merge your local branch, then push again. Your local commits are preserved and can be retried after reconciliation.";
+ 
+ #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+ pub struct RepoInfo {
+@@ -84,6 +90,55 @@
+     pub changed_files: Vec<String>,
+ }
+ 
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(rename_all = "snake_case")]
++pub enum RepoPushStatus {
++    Pushed,
++    RejectedNonFastForward,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct RepoPushResponse {
++    pub status: RepoPushStatus,
++    pub branch: String,
++    pub message: String,
++    pub remediation: Option<String>,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(rename_all = "snake_case")]
++pub enum RepoPullStatus {
++    FastForwarded,
++    UpToDate,
++    ManualMergeRequired,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct RepoPullResponse {
++    pub status: RepoPullStatus,
++    pub branch: String,
++    pub message: String,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct RepoBranch {
++    pub name: String,
++    pub is_current: bool,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct RepoBranchChangeResponse {
++    pub current_branch: String,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct FileDiffResponse {
++    pub file_path: String,
++    pub commit_hash: String,
++    pub previous_commit_hash: Option<String>,
++    pub patch: String,
++}
++
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ struct AutoCommitBlock {
+     reason: String,
+@@ -193,6 +248,87 @@
+     repo_info(&repo)
+ }
+ 
++pub fn repo_clone(remote_url: &str, destination_path: &str) -> Result<RepoInfo, String> {
++    Repository::clone(remote_url, Path::new(destination_path)).map_err(stringify_error)?;
++    repo_open(destination_path)
++}
++
++pub fn repo_branch_list(repo_path: &str) -> Result<Vec<RepoBranch>, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let active_branch = current_branch(&repo)?;
++    let mut branches = Vec::new();
++
++    let branch_iter = repo
++        .branches(Some(BranchType::Local))
++        .map_err(stringify_error)?;
++
++    for branch_result in branch_iter {
++        let (branch, _) = branch_result.map_err(stringify_error)?;
++        let Some(name) = branch.name().map_err(stringify_error)? else {
++            continue;
++        };
++
++        branches.push(RepoBranch {
++            name: String::from(name),
++            is_current: active_branch.as_deref() == Some(name),
++        });
++    }
++
++    branches.sort_by(|a, b| a.name.cmp(&b.name));
++    Ok(branches)
++}
++
++pub fn repo_branch_create(
++    repo_path: &str,
++    branch_name: &str,
++    switch_after_create: bool,
++) -> Result<RepoBranchChangeResponse, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let normalized_branch_name = normalized_branch_name(branch_name)?;
++
++    if repo
++        .find_branch(&normalized_branch_name, BranchType::Local)
++        .is_ok()
++    {
++        return Err(format!(
++            "Branch {normalized_branch_name} already exists in this repository."
++        ));
++    }
++
++    let head_commit = repo
++        .head()
++        .and_then(|head| head.peel_to_commit())
++        .map_err(|_| String::from("Cannot create a branch before the first commit exists."))?;
++
++    repo.branch(&normalized_branch_name, &head_commit, false)
++        .map_err(stringify_error)?;
++
++    if switch_after_create {
++        checkout_local_branch(&repo, &normalized_branch_name)?;
++    }
++
++    Ok(RepoBranchChangeResponse {
++        current_branch: active_branch_name(&repo)?,
++    })
++}
++
++pub fn repo_branch_switch(
++    repo_path: &str,
++    branch_name: &str,
++) -> Result<RepoBranchChangeResponse, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let normalized_branch_name = normalized_branch_name(branch_name)?;
++
++    repo.find_branch(&normalized_branch_name, BranchType::Local)
++        .map_err(|_| format!("Branch {normalized_branch_name} does not exist."))?;
++
++    checkout_local_branch(&repo, &normalized_branch_name)?;
++
++    Ok(RepoBranchChangeResponse {
++        current_branch: active_branch_name(&repo)?,
++    })
++}
++
+ pub fn repo_files(repo_path: &str) -> Result<Vec<String>, String> {
+     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+     let repo_root = repo_root(&repo)?;
+@@ -332,6 +468,132 @@
+     })
+ }
+ 
++pub fn repo_pull(repo_path: &str) -> Result<RepoPullResponse, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let branch_name = active_branch_name(&repo)?;
++    let mut remote = origin_remote(&repo)?;
++
++    remote
++        .fetch(&[&branch_name], None, None)
++        .map_err(stringify_error)?;
++
++    let tracking_reference_name = format!("refs/remotes/{DEFAULT_REMOTE_NAME}/{branch_name}");
++    let fetch_head = repo.find_reference(&tracking_reference_name).map_err(|_| {
++        format!(
++            "No upstream tracking branch found for {branch_name}. Push this branch once before pulling."
++        )
++    })?;
++    let fetch_commit = repo
++        .reference_to_annotated_commit(&fetch_head)
++        .map_err(stringify_error)?;
++
++    let (analysis, _) = repo
++        .merge_analysis(&[&fetch_commit])
++        .map_err(stringify_error)?;
++
++    if analysis.is_up_to_date() {
++        return Ok(RepoPullResponse {
++            status: RepoPullStatus::UpToDate,
++            branch: branch_name,
++            message: String::from("Already up to date with origin."),
++        });
++    }
++
++    if analysis.is_fast_forward() {
++        let local_reference_name = format!("refs/heads/{branch_name}");
++        let mut local_reference = repo
++            .find_reference(&local_reference_name)
++            .map_err(stringify_error)?;
++        local_reference
++            .set_target(fetch_commit.id(), "Hyperdoc pull: fast-forward")
++            .map_err(stringify_error)?;
++        repo.set_head(&local_reference_name)
++            .map_err(stringify_error)?;
++        repo.checkout_head(Some(CheckoutBuilder::new().safe()))
++            .map_err(stringify_error)?;
++
++        return Ok(RepoPullResponse {
++            status: RepoPullStatus::FastForwarded,
++            branch: branch_name,
++            message: String::from("Pulled latest commits from origin."),
++        });
++    }
++
++    Ok(RepoPullResponse {
++        status: RepoPullStatus::ManualMergeRequired,
++        branch: branch_name,
++        message: String::from(
++            "Pull requires a merge commit. Reconcile manually in a local git client, then continue in Hyperdoc.",
++        ),
++    })
++}
++
++pub fn repo_push(repo_path: &str) -> Result<RepoPushResponse, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let branch_name = active_branch_name(&repo)?;
++    let mut remote = origin_remote(&repo)?;
++
++    let rejected_reason: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
++    let callback_rejected_reason = Arc::clone(&rejected_reason);
++    let mut callbacks = git2::RemoteCallbacks::new();
++    callbacks.push_update_reference(move |reference, status| {
++        if let Some(reason) = status {
++            if let Ok(mut slot) = callback_rejected_reason.lock() {
++                *slot = Some(format!("{reference}: {reason}"));
++            }
++        }
++        Ok(())
++    });
++
++    let mut push_options = git2::PushOptions::new();
++    push_options.remote_callbacks(callbacks);
++
++    let local_reference_name = format!("refs/heads/{branch_name}");
++    let refspec = format!("{local_reference_name}:{local_reference_name}");
++
++    let push_result = remote.push(&[&refspec], Some(&mut push_options));
++    drop(push_options);
++
++    let rejected_reason = rejected_reason.lock().ok().and_then(|slot| slot.clone());
++
++    match push_result {
++        Ok(()) => {
++            if let Some(reason) = rejected_reason {
++                if is_non_fast_forward_message(&reason) {
++                    return Ok(RepoPushResponse {
++                        status: RepoPushStatus::RejectedNonFastForward,
++                        branch: branch_name,
++                        message: format!("Push rejected: {reason}"),
++                        remediation: Some(String::from(NON_FAST_FORWARD_REMEDIATION)),
++                    });
++                }
++
++                return Err(format!("Push rejected by remote: {reason}"));
++            }
++
++            Ok(RepoPushResponse {
++                status: RepoPushStatus::Pushed,
++                branch: branch_name,
++                message: String::from("Pushed local commits to origin."),
++                remediation: None,
++            })
++        }
++        Err(error) => {
++            let message = stringify_error(error);
++            if is_non_fast_forward_message(&message) {
++                return Ok(RepoPushResponse {
++                    status: RepoPushStatus::RejectedNonFastForward,
++                    branch: branch_name,
++                    message: format!("Push rejected: {message}"),
++                    remediation: Some(String::from(NON_FAST_FORWARD_REMEDIATION)),
++                });
++            }
++
++            Err(format!("Push failed: {message}"))
++        }
++    }
++}
++
+ pub fn repo_commit(repo_path: &str, message: &str) -> Result<CommitResponse, String> {
+     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+ 
+@@ -346,7 +608,7 @@
+ 
+ pub fn repo_log(repo_path: &str, limit: Option<usize>) -> Result<Vec<CommitLogEntry>, String> {
+     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+-    let max_entries = limit.unwrap_or(50);
++    let max_entries = normalized_log_limit(limit);
+ 
+     if max_entries == 0 {
+         return Ok(Vec::new());
+@@ -373,6 +635,173 @@
+     Ok(commits)
+ }
+ 
++pub fn repo_file_log(
++    repo_path: &str,
++    file_path: &str,
++    limit: Option<usize>,
++) -> Result<Vec<CommitLogEntry>, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let normalized_file_path = relative_display_path(file_path)?;
++    let max_entries = normalized_log_limit(limit);
++
++    if max_entries == 0 {
++        return Ok(Vec::new());
++    }
++
++    let mut walk = repo.revwalk().map_err(stringify_error)?;
++    walk.push_head().map_err(stringify_error)?;
++
++    let mut commits = Vec::new();
++    for oid_result in walk {
++        let oid = oid_result.map_err(stringify_error)?;
++        let commit = repo.find_commit(oid).map_err(stringify_error)?;
++        if !commit_touches_file(&repo, &commit, &normalized_file_path)? {
++            continue;
++        }
++
++        commits.push(CommitLogEntry {
++            hash: oid.to_string(),
++            message: String::from(commit.message().unwrap_or("")),
++            author: format_author(commit.author().name(), commit.author().email()),
++            timestamp: commit.time().seconds(),
++            changed_files: commit_changed_files(&repo, &commit)?,
++        });
++
++        if commits.len() >= max_entries {
++            break;
++        }
++    }
++
++    Ok(commits)
++}
++
++pub fn repo_file_diff(
++    repo_path: &str,
++    file_path: &str,
++    commit_hash: &str,
++) -> Result<FileDiffResponse, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let normalized_file_path = relative_display_path(file_path)?;
++    let commit_oid = git2::Oid::from_str(commit_hash)
++        .map_err(|_| format!("Invalid commit hash: {commit_hash}"))?;
++    let commit = repo.find_commit(commit_oid).map_err(stringify_error)?;
++    let commit_tree = commit.tree().map_err(stringify_error)?;
++
++    let previous_commit_hash = if commit.parent_count() > 0 {
++        Some(commit.parent_id(0).map_err(stringify_error)?.to_string())
++    } else {
++        None
++    };
++
++    let mut diff_options = DiffOptions::new();
++    diff_options.pathspec(&normalized_file_path);
++
++    let diff = if commit.parent_count() > 0 {
++        let parent = commit.parent(0).map_err(stringify_error)?;
++        let parent_tree = parent.tree().map_err(stringify_error)?;
++        repo.diff_tree_to_tree(
++            Some(&parent_tree),
++            Some(&commit_tree),
++            Some(&mut diff_options),
++        )
++        .map_err(stringify_error)?
++    } else {
++        repo.diff_tree_to_tree(None, Some(&commit_tree), Some(&mut diff_options))
++            .map_err(stringify_error)?
++    };
++
++    let mut patch = String::new();
++    diff.print(DiffFormat::Patch, |_delta, _hunk, line| {
++        patch.push_str(&String::from_utf8_lossy(line.content()));
++        true
++    })
++    .map_err(stringify_error)?;
++
++    if patch.trim().is_empty() {
++        patch = format!(
++            "No textual diff for {normalized_file_path} in commit {commit_hash}. The file may be unchanged or binary in this revision."
++        );
++    }
++
++    Ok(FileDiffResponse {
++        file_path: normalized_file_path,
++        commit_hash: String::from(commit_hash),
++        previous_commit_hash,
++        patch,
++    })
++}
++
++fn normalized_log_limit(limit: Option<usize>) -> usize {
++    limit.unwrap_or(DEFAULT_REPO_LOG_LIMIT)
++}
++
++fn commit_touches_file(
++    repo: &Repository,
++    commit: &Commit<'_>,
++    normalized_file_path: &str,
++) -> Result<bool, String> {
++    let commit_tree = commit.tree().map_err(stringify_error)?;
++    let mut diff_options = DiffOptions::new();
++    diff_options.pathspec(normalized_file_path);
++
++    let diff = if commit.parent_count() > 0 {
++        let parent = commit.parent(0).map_err(stringify_error)?;
++        let parent_tree = parent.tree().map_err(stringify_error)?;
++        repo.diff_tree_to_tree(
++            Some(&parent_tree),
++            Some(&commit_tree),
++            Some(&mut diff_options),
++        )
++        .map_err(stringify_error)?
++    } else {
++        repo.diff_tree_to_tree(None, Some(&commit_tree), Some(&mut diff_options))
++            .map_err(stringify_error)?
++    };
++
++    Ok(diff.deltas().len() > 0)
++}
++
++fn normalized_branch_name(branch_name: &str) -> Result<String, String> {
++    let trimmed = branch_name.trim();
++    if trimmed.is_empty() {
++        return Err(String::from("Branch name cannot be empty."));
++    }
++
++    Ok(String::from(trimmed))
++}
++
++fn checkout_local_branch(repo: &Repository, branch_name: &str) -> Result<(), String> {
++    let local_reference_name = format!("refs/heads/{branch_name}");
++    repo.set_head(&local_reference_name)
++        .map_err(stringify_error)?;
++    repo.checkout_head(Some(CheckoutBuilder::new().safe()))
++        .map_err(stringify_error)?;
++    Ok(())
++}
++
++fn active_branch_name(repo: &Repository) -> Result<String, String> {
++    current_branch(repo)?.ok_or_else(|| {
++        String::from("No active branch is checked out. Create or switch to a branch first.")
++    })
++}
++
++fn origin_remote(repo: &Repository) -> Result<git2::Remote<'_>, String> {
++    repo.find_remote(DEFAULT_REMOTE_NAME).map_err(|_| {
++        String::from(
++            "Repository has no 'origin' remote configured. Clone the repository or add an origin remote before syncing.",
++        )
++    })
++}
++
++fn is_non_fast_forward_message(message: &str) -> bool {
++    let normalized = message.to_ascii_lowercase();
++    normalized.contains("non-fast-forward")
++        || normalized.contains("non fast forward")
++        || normalized.contains("fetch first")
++        || normalized.contains("failed to push some refs")
++        || normalized.contains("contains commits that are not present locally")
++}
++
+ fn run_auto_commit(repo_path: &str, file_path: &str, template: &str) -> Result<(), String> {
+     if let Some(block) = auto_commit_block(repo_path, file_path)? {
+         return Err(format!("{} {}", block.reason, block.remediation));
+@@ -623,7 +1052,10 @@
+ 
+         let path = entry.path();
+         let file_type = entry.file_type().map_err(|error| {
+-            format!("Failed to inspect file type for {}: {error}", path.display())
++            format!(
++                "Failed to inspect file type for {}: {error}",
++                path.display()
++            )
+         })?;
+ 
+         if file_type.is_dir() {
+diff --git a/apps/desktop/src-tauri/src/lib.rs b/apps/desktop/src-tauri/src/lib.rs
+index d8d5224a6453b5836a48ae24b870b66cac077dbb..d371372e93c9ec67accc3f345fd6dfe44d9ccc32
+--- a/apps/desktop/src-tauri/src/lib.rs
++++ b/apps/desktop/src-tauri/src/lib.rs
+@@ -21,6 +21,11 @@
+ }
+ 
+ #[tauri::command]
++fn repo_clone(remote_url: String, destination_path: String) -> Result<git_layer::RepoInfo, String> {
++    git_layer::repo_clone(&remote_url, &destination_path)
++}
++
++#[tauri::command]
+ fn repo_files(repo_path: String) -> Result<Vec<String>, String> {
+     git_layer::repo_files(&repo_path)
+ }
+@@ -70,11 +75,47 @@
+ }
+ 
+ #[tauri::command]
++fn repo_pull(repo_path: String) -> Result<git_layer::RepoPullResponse, String> {
++    git_layer::repo_pull(&repo_path)
++}
++
++#[tauri::command]
++fn repo_push(repo_path: String) -> Result<git_layer::RepoPushResponse, String> {
++    git_layer::repo_push(&repo_path)
++}
++
++#[tauri::command]
+ fn repo_commit(repo_path: String, message: String) -> Result<git_layer::CommitResponse, String> {
+     git_layer::repo_commit(&repo_path, &message)
+ }
+ 
+ #[tauri::command]
++fn repo_branch_list(repo_path: String) -> Result<Vec<git_layer::RepoBranch>, String> {
++    git_layer::repo_branch_list(&repo_path)
++}
++
++#[tauri::command]
++fn repo_branch_create(
++    repo_path: String,
++    branch_name: String,
++    switch_after_create: Option<bool>,
++) -> Result<git_layer::RepoBranchChangeResponse, String> {
++    git_layer::repo_branch_create(
++        &repo_path,
++        &branch_name,
++        switch_after_create.unwrap_or(true),
++    )
++}
++
++#[tauri::command]
++fn repo_branch_switch(
++    repo_path: String,
++    branch_name: String,
++) -> Result<git_layer::RepoBranchChangeResponse, String> {
++    git_layer::repo_branch_switch(&repo_path, &branch_name)
++}
++
++#[tauri::command]
+ fn repo_log(
+     repo_path: String,
+     limit: Option<usize>,
+@@ -82,6 +123,24 @@
+     git_layer::repo_log(&repo_path, limit)
+ }
+ 
++#[tauri::command]
++fn repo_file_log(
++    repo_path: String,
++    file_path: String,
++    limit: Option<usize>,
++) -> Result<Vec<git_layer::CommitLogEntry>, String> {
++    git_layer::repo_file_log(&repo_path, &file_path, limit)
++}
++
++#[tauri::command]
++fn repo_file_diff(
++    repo_path: String,
++    file_path: String,
++    commit_hash: String,
++) -> Result<git_layer::FileDiffResponse, String> {
++    git_layer::repo_file_diff(&repo_path, &file_path, &commit_hash)
++}
++
+ pub fn run() {
+     tauri::Builder::default()
+         .manage(AppState::default())
+@@ -89,13 +148,21 @@
+             healthcheck,
+             repo_init,
+             repo_open,
++            repo_clone,
+             repo_files,
+             file_read,
+             file_write,
+             file_write_binary,
+             repo_status,
++            repo_pull,
++            repo_push,
+             repo_commit,
+-            repo_log
++            repo_branch_list,
++            repo_branch_create,
++            repo_branch_switch,
++            repo_log,
++            repo_file_log,
++            repo_file_diff
+         ])
+         .run(tauri::generate_context!())
+         .expect("failed to run Hyperdoc Tauri application");
+diff --git a/apps/desktop/src-tauri/tests/git_layer_int.rs b/apps/desktop/src-tauri/tests/git_layer_int.rs
+index e750dc989640ef09afa10ff43a60056e04590abf..f18b4ebaf782212bd0c38fff0d82d61b38abb519
+--- a/apps/desktop/src-tauri/tests/git_layer_int.rs
++++ b/apps/desktop/src-tauri/tests/git_layer_int.rs
+@@ -1,7 +1,9 @@
+ use git2::Repository;
+ use hyperdoc_desktop_lib::git_layer::{
+-    file_write, file_write_bytes, repo_commit, repo_files, repo_init, repo_log, repo_open,
+-    repo_status, AutoCommitConfig, AutoCommitManager, AutoCommitOutcome,
++    file_write, file_write_bytes, repo_branch_create, repo_branch_list, repo_branch_switch,
++    repo_clone, repo_commit, repo_file_diff, repo_file_log, repo_files, repo_init, repo_log,
++    repo_open, repo_pull, repo_push, repo_status, AutoCommitConfig, AutoCommitManager,
++    AutoCommitOutcome, RepoPullStatus, RepoPushStatus,
+ };
+ use std::fs;
+ use std::path::Path;
+@@ -74,6 +76,47 @@
+     String::from_utf8(blob.content().to_vec()).expect("blob is utf-8")
+ }
+ 
++fn setup_remote_fixture() -> (TempDir, String, String) {
++    let fixture_dir = tempdir().expect("create remote fixture tempdir");
++    let remote_path = fixture_dir.path().join("origin.git");
++    Repository::init_bare(&remote_path).expect("init bare remote");
++
++    let seed_path = fixture_dir.path().join("seed");
++    fs::create_dir_all(&seed_path).expect("create seed directory");
++    let manager = AutoCommitManager::default();
++    let seed_repo_path = seed_path.to_string_lossy().to_string();
++    repo_init(&seed_repo_path).expect("init seed repository");
++    file_write(
++        &seed_repo_path,
++        "README.md",
++        "# Seed\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write seed README");
++    repo_commit(&seed_repo_path, "Initial seed commit").expect("commit seed README");
++
++    let seed_repo = Repository::open(&seed_repo_path).expect("open seed repo");
++    let branch_name = seed_repo
++        .head()
++        .expect("seed head")
++        .shorthand()
++        .expect("seed branch shorthand")
++        .to_string();
++
++    let remote_url = remote_path.to_string_lossy().to_string();
++    let mut remote = seed_repo
++        .remote("origin", &remote_url)
++        .expect("configure seed remote");
++    let local_reference_name = format!("refs/heads/{branch_name}");
++    let refspec = format!("{local_reference_name}:{local_reference_name}");
++    remote
++        .push(&[&refspec], None)
++        .expect("push seed commit to bare remote");
++
++    (fixture_dir, remote_url, branch_name)
++}
++
+ #[test]
+ fn init_and_open_repository_returns_expected_metadata() {
+     let (_temp_dir, repo_path, _manager) = init_repo();
+@@ -168,7 +211,10 @@
+     .expect("write non-markdown file");
+ 
+     let files = repo_files(&repo_path).expect("list repository files");
+-    assert_eq!(files, vec![String::from("README.md"), String::from("docs/spec.md")]);
++    assert_eq!(
++        files,
++        vec![String::from("README.md"), String::from("docs/spec.md")]
++    );
+ }
+ 
+ #[test]
+@@ -344,3 +390,143 @@
+     let log_entries = repo_log(&repo_path, Some(20)).expect("log after detached save");
+     assert_eq!(log_entries.len(), baseline_log_len);
+ }
++
++#[test]
++fn clone_branch_and_file_history_workflow_succeeds() {
++    let (fixture_dir, remote_url, _seed_branch) = setup_remote_fixture();
++    let clone_path = fixture_dir.path().join("clone-workflow");
++    let clone_repo_path = clone_path.to_string_lossy().to_string();
++    let manager = AutoCommitManager::default();
++
++    let clone_info = repo_clone(&remote_url, &clone_repo_path).expect("clone repository");
++    assert_eq!(
++        fs::canonicalize(&clone_info.root_path).expect("canonical clone root"),
++        fs::canonicalize(&clone_repo_path).expect("canonical clone path")
++    );
++
++    let listed_branches = repo_branch_list(&clone_repo_path).expect("list branches");
++    assert!(!listed_branches.is_empty());
++    assert!(listed_branches.iter().any(|branch| branch.is_current));
++
++    let branch_change = repo_branch_create(&clone_repo_path, "draft/spec-v2", true)
++        .expect("create and switch branch");
++    assert_eq!(branch_change.current_branch, "draft/spec-v2");
++
++    let switched = repo_branch_switch(&clone_repo_path, "draft/spec-v2").expect("switch branch");
++    assert_eq!(switched.current_branch, "draft/spec-v2");
++
++    file_write(
++        &clone_repo_path,
++        "docs/spec.md",
++        "# Draft Spec v2\n\nUpdated from workflow test.\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write branch file");
++    repo_commit(&clone_repo_path, "Draft spec v2").expect("commit draft file");
++
++    let push_response = repo_push(&clone_repo_path).expect("push draft branch");
++    assert_eq!(push_response.status, RepoPushStatus::Pushed);
++
++    let remote_repo = Repository::open_bare(&remote_url).expect("open bare remote");
++    assert!(remote_repo
++        .find_reference("refs/heads/draft/spec-v2")
++        .is_ok());
++
++    let file_log = repo_file_log(&clone_repo_path, "docs/spec.md", Some(10)).expect("file log");
++    assert!(!file_log.is_empty());
++    assert_eq!(file_log[0].message, "Draft spec v2");
++
++    let file_diff =
++        repo_file_diff(&clone_repo_path, "docs/spec.md", &file_log[0].hash).expect("file diff");
++    assert_eq!(file_diff.file_path, "docs/spec.md");
++    assert!(file_diff.patch.contains("Draft Spec v2"));
++}
++
++#[test]
++fn push_and_pull_sync_between_two_local_clones() {
++    let (fixture_dir, remote_url, _seed_branch) = setup_remote_fixture();
++    let clone_a_path = fixture_dir.path().join("clone-a");
++    let clone_b_path = fixture_dir.path().join("clone-b");
++    let clone_a_repo_path = clone_a_path.to_string_lossy().to_string();
++    let clone_b_repo_path = clone_b_path.to_string_lossy().to_string();
++    let manager = AutoCommitManager::default();
++
++    repo_clone(&remote_url, &clone_a_repo_path).expect("clone A");
++    repo_clone(&remote_url, &clone_b_repo_path).expect("clone B");
++
++    file_write(
++        &clone_a_repo_path,
++        "README.md",
++        "# Seed\n\nUpdated by clone A.\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write README in clone A");
++    repo_commit(&clone_a_repo_path, "Clone A update").expect("commit clone A update");
++
++    let push_response = repo_push(&clone_a_repo_path).expect("push clone A update");
++    assert_eq!(push_response.status, RepoPushStatus::Pushed);
++
++    let pull_response = repo_pull(&clone_b_repo_path).expect("pull into clone B");
++    assert!(matches!(
++        pull_response.status,
++        RepoPullStatus::FastForwarded | RepoPullStatus::UpToDate
++    ));
++
++    let pulled_contents = head_file_contents(&clone_b_repo_path, "README.md");
++    assert_eq!(pulled_contents, "# Seed\n\nUpdated by clone A.\n");
++}
++
++#[test]
++fn non_fast_forward_push_returns_remediation_and_keeps_local_commit() {
++    let (fixture_dir, remote_url, _seed_branch) = setup_remote_fixture();
++    let clone_a_path = fixture_dir.path().join("clone-a-nff");
++    let clone_b_path = fixture_dir.path().join("clone-b-nff");
++    let clone_a_repo_path = clone_a_path.to_string_lossy().to_string();
++    let clone_b_repo_path = clone_b_path.to_string_lossy().to_string();
++    let manager = AutoCommitManager::default();
++
++    repo_clone(&remote_url, &clone_a_repo_path).expect("clone A");
++    repo_clone(&remote_url, &clone_b_repo_path).expect("clone B");
++
++    file_write(
++        &clone_a_repo_path,
++        "README.md",
++        "# Seed\n\nChange from clone A.\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write clone A change");
++    repo_commit(&clone_a_repo_path, "Clone A commit").expect("commit clone A change");
++    repo_push(&clone_a_repo_path).expect("push clone A change");
++
++    file_write(
++        &clone_b_repo_path,
++        "README.md",
++        "# Seed\n\nConflicting change from clone B.\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write clone B change");
++    repo_commit(&clone_b_repo_path, "Clone B commit").expect("commit clone B change");
++
++    let rejected_push = repo_push(&clone_b_repo_path).expect("non-fast-forward push response");
++    assert_eq!(rejected_push.status, RepoPushStatus::RejectedNonFastForward);
++    assert!(rejected_push
++        .message
++        .to_lowercase()
++        .contains("push rejected"));
++    assert!(rejected_push
++        .remediation
++        .as_deref()
++        .unwrap_or("")
++        .contains("Pull the latest remote commits"));
++
++    let local_log = repo_log(&clone_b_repo_path, Some(10)).expect("clone B log");
++    assert_eq!(local_log[0].message, "Clone B commit");
++    assert_eq!(
++        head_file_contents(&clone_b_repo_path, "README.md"),
++        "# Seed\n\nConflicting change from clone B.\n"
++    );
++}
+
+ succeeded in 171ms:
+[main be87bc0] chore(progress): sync iteration log tail
+ 1 file changed, 4835 insertions(+)
+STATUS:
+ M .ralph/runs/run-20260409-142043-1362-iter-12.log
+HEAD:
+be87bc0 chore(progress): sync iteration log tail
+
+codex
+Implemented US-012 end-to-end.
+
+- Rust git workflow expansion in [git_layer.rs](/Users/lars/hyperdoc/apps/desktop/src-tauri/src/git_layer.rs) and command wiring in [lib.rs](/Users/lars/hyperdoc/apps/desktop/src-tauri/src/lib.rs):
+  - `repo_clone`, `repo_pull`, `repo_push`
+  - `repo_branch_list`, `repo_branch_create`, `repo_branch_switch`
+  - `repo_file_log`, `repo_file_diff`
+  - non-fast-forward push returns structured remediation without dropping local commits
+- Integration coverage added in [git_layer_int.rs](/Users/lars/hyperdoc/apps/desktop/src-tauri/tests/git_layer_int.rs):
+  - clone + branch workflow (`draft/spec-v2`)
+  - push/pull between two local clones
+  - non-fast-forward push rejection with local commit retained
+- Frontend/UI updates:
+  - Route `/repo/:repoId/history/:filePath` in [App.tsx](/Users/lars/hyperdoc/apps/app-shell/src/App.tsx)
+  - New components:
+    - [BranchSwitcher.tsx](/Users/lars/hyperdoc/apps/app-shell/src/components/BranchSwitcher.tsx)
+    - [CommitList.tsx](/Users/lars/hyperdoc/apps/app-shell/src/components/CommitList.tsx)
+    - [DiffViewer.tsx](/Users/lars/hyperdoc/apps/app-shell/src/components/DiffViewer.tsx)
+  - Git client expansion (tauri + mock) in [gitClient.ts](/Users/lars/hyperdoc/apps/app-shell/src/gitClient.ts)
+  - Styling for history/branch UI in [styles.css](/Users/lars/hyperdoc/apps/app-shell/src/styles.css)
+
+Verification completed:
+- `npm run lint` PASS
+- `npm run typecheck` PASS
+- `npm run test:unit` PASS
+- `npm run test:integration` PASS
+- `npm run test:e2e` PASS
+- `cargo test` PASS
+- `cargo clippy -- -D warnings` PASS
+- `npm run build` PASS
+- `npm run build:desktop` PASS
+- `npm run test:installers` PASS
+- `HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev` PASS
+- Browser verification (dev-browser) PASS, screenshot: [us012-history-ui.png](/Users/lars/hyperdoc/.ralph/runs/us012-history-ui.png)
+
+Security/performance/regression audit completed:
+- Security: preserved repo-relative path validation and explicit non-fast-forward remediation path.
+- Performance: no heavy polling loops; history/diff fetches are route/selection scoped.
+- Regression: existing quality gates and Rust/unit/integration suites passed.
+
+Progress log appended:
+- [progress.md](/Users/lars/hyperdoc/.ralph/progress.md)
+
+Commits created:
+- `8d4a278 feat(git-workflow): expand clone sync and history`
+- `a0d1f29 chore(progress): record us-012 run outcomes`
+- `be87bc0 chore(progress): sync iteration log tail`
+
+Current post-commit status:
+- `.ralph/runs/run-20260409-142043-1362-iter-12.log` remains modified (runtime log tail updates).
+
+<promise>COMPLETE</promise>
+diff --git a/apps/app-shell/src/App.tsx b/apps/app-shell/src/App.tsx
+index 3fd432320e3284d8e21c109e4f4567509a353477..7b6310ce475e60aa581ac047c768d04c06d8e3c7
+--- a/apps/app-shell/src/App.tsx
++++ b/apps/app-shell/src/App.tsx
+@@ -11,6 +11,9 @@
+   THEMES
+ } from '@hyperdoc/themes';
+ import { EditorPane } from './components/EditorPane';
++import { BranchSwitcher } from './components/BranchSwitcher';
++import { CommitList } from './components/CommitList';
++import { DiffViewer } from './components/DiffViewer';
+ import { SidebarFileTree } from './components/SidebarFileTree';
+ import { StatusBar } from './components/StatusBar';
+ import { TabBar } from './components/TabBar';
+@@ -19,7 +22,15 @@
+   EDITOR_MODE_OPTIONS,
+   resolveEditorModePreference
+ } from './editorModes';
+-import { gitClient, isNonGitError, RepoInfo, RepoStatusResponse } from './gitClient';
++import {
++  CommitLogEntry,
++  FileDiffResponse,
++  gitClient,
++  isNonGitError,
++  RepoBranch,
++  RepoInfo,
++  RepoStatusResponse
++} from './gitClient';
+ import { planImageAsset } from './mediaAssets';
+ 
+ type Route =
+@@ -34,6 +45,11 @@
+   | {
+       kind: 'settings';
+       repoId: string;
++    }
++  | {
++      kind: 'history';
++      repoId: string;
++      filePath: string;
+     };
+ 
+ interface RepoRegistryEntry {
+@@ -62,6 +78,25 @@
+   details: string;
+ }
+ 
++interface BranchPanelState {
++  isLoading: boolean;
++  isPushing: boolean;
++  isPulling: boolean;
++  branches: RepoBranch[];
++  errorMessage: string | null;
++  draftBranchName: string;
++}
++
++interface FileHistoryState {
++  isLoading: boolean;
++  commits: CommitLogEntry[];
++  errorMessage: string | null;
++  selectedCommitHash: string | null;
++  diff: FileDiffResponse | null;
++  diffIsLoading: boolean;
++  diffErrorMessage: string | null;
++}
++
+ type RepoThemeOverrides = Record<string, string>;
+ type RepoEditorModeOverrides = Record<string, string>;
+ 
+@@ -120,6 +155,15 @@
+     };
+   }
+ 
++  const historyMatch = pathname.match(/^\/repo\/([^/]+)\/history\/(.+)$/);
++  if (historyMatch) {
++    return {
++      kind: 'history',
++      repoId: decodeRouteSegment(historyMatch[1]),
++      filePath: decodeFilePath(historyMatch[2])
++    };
++  }
++
+   const workspaceMatch = pathname.match(/^\/repo\/([^/]+)\/file(?:\/(.*))?$/);
+   if (workspaceMatch) {
+     const repoId = decodeRouteSegment(workspaceMatch[1]);
+@@ -147,6 +191,10 @@
+   return `/repo/${encodeURIComponent(repoId)}/settings`;
+ }
+ 
++function buildHistoryPath(repoId: string, filePath: string): string {
++  return `/repo/${encodeURIComponent(repoId)}/history/${encodeFilePath(filePath)}`;
++}
++
+ function normalizeInputPath(value: string): string {
+   return value.trim();
+ }
+@@ -414,13 +462,33 @@
+   const [repoStatus, setRepoStatus] = useState<RepoStatusResponse | null>(null);
+   const [tabOrder, setTabOrder] = useState<string[]>([]);
+   const [tabs, setTabs] = useState<Record<string, TabState>>({});
++  const [branchPanelState, setBranchPanelState] = useState<BranchPanelState>({
++    isLoading: false,
++    isPushing: false,
++    isPulling: false,
++    branches: [],
++    errorMessage: null,
++    draftBranchName: 'draft/spec-v2'
++  });
++  const [fileHistoryState, setFileHistoryState] = useState<FileHistoryState>({
++    isLoading: false,
++    commits: [],
++    errorMessage: null,
++    selectedCommitHash: null,
++    diff: null,
++    diffIsLoading: false,
++    diffErrorMessage: null
++  });
++  const [manualCommitMessage, setManualCommitMessage] = useState('Update workspace changes');
++  const [isCommitting, setIsCommitting] = useState(false);
+   const [lastAction, setLastAction] = useState<string | null>(null);
+ 
+   const activeRepo =
+-    route.kind === 'workspace' || route.kind === 'settings'
++    route.kind === 'workspace' || route.kind === 'settings' || route.kind === 'history'
+       ? repoRegistry.find((entry) => entry.id === route.repoId) ?? null
+       : null;
+   const activeFilePath = route.kind === 'workspace' ? route.filePath : null;
++  const historyFilePath = route.kind === 'history' ? route.filePath : null;
+   const settingsRepoId = route.kind === 'settings' ? route.repoId : null;
+ 
+   const systemThemeKey = useMemo(() => getDefaultThemeKey(prefersDarkMode), [prefersDarkMode]);
+@@ -542,6 +610,31 @@
+     }
+   }, []);
+ 
++  const refreshBranches = useCallback(async (repoPath: string) => {
++    setBranchPanelState((current) => ({
++      ...current,
++      isLoading: true,
++      errorMessage: null
++    }));
++
++    try {
++      const branches = await gitClient.repoBranchList(repoPath);
++      setBranchPanelState((current) => ({
++        ...current,
++        isLoading: false,
++        branches,
++        errorMessage: null
++      }));
++    } catch (error) {
++      setBranchPanelState((current) => ({
++        ...current,
++        isLoading: false,
++        branches: [],
++        errorMessage: summarizeError(error)
++      }));
++    }
++  }, []);
++
+   const loadTab = useCallback(async (repoPath: string, filePath: string) => {
+     setTabs((currentTabs) => {
+       const currentTab = currentTabs[filePath];
+@@ -580,6 +673,45 @@
+     }
+   }, []);
+ 
++  const loadFileHistory = useCallback(
++    async (repoPath: string, filePath: string, preferredCommitHash: string | null = null) => {
++      setFileHistoryState((current) => ({
++        ...current,
++        isLoading: true,
++        errorMessage: null
++      }));
++
++      try {
++        const commits = await gitClient.repoFileLog(repoPath, filePath, 100);
++        const nextSelectedCommitHash =
++          preferredCommitHash && commits.some((entry) => entry.hash === preferredCommitHash)
++            ? preferredCommitHash
++            : commits[0]?.hash ?? null;
++
++        setFileHistoryState((current) => ({
++          ...current,
++          isLoading: false,
++          commits,
++          errorMessage: null,
++          selectedCommitHash: nextSelectedCommitHash,
++          diff: nextSelectedCommitHash === current.selectedCommitHash ? current.diff : null,
++          diffErrorMessage: null
++        }));
++      } catch (error) {
++        setFileHistoryState((current) => ({
++          ...current,
++          isLoading: false,
++          commits: [],
++          errorMessage: summarizeError(error),
++          selectedCommitHash: null,
++          diff: null,
++          diffErrorMessage: null
++        }));
++      }
++    },
++    []
++  );
++
+   const seedRepoFiles = useCallback(
+     async (repoPath: string, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
+       const existingFiles = await gitClient.repoFiles(repoPath);
+@@ -606,7 +738,7 @@
+   );
+ 
+   useEffect(() => {
+-    if (!activeRepo || (route.kind !== 'workspace' && route.kind !== 'settings')) {
++    if (!activeRepo || (route.kind !== 'workspace' && route.kind !== 'settings' && route.kind !== 'history')) {
+       setRepoFilesState({
+         isLoading: false,
+         files: [],
+@@ -615,6 +747,25 @@
+       setRepoStatus(null);
+       setTabOrder([]);
+       setTabs({});
++      setBranchPanelState({
++        isLoading: false,
++        isPushing: false,
++        isPulling: false,
++        branches: [],
++        errorMessage: null,
++        draftBranchName: 'draft/spec-v2'
++      });
++      setFileHistoryState({
++        isLoading: false,
++        commits: [],
++        errorMessage: null,
++        selectedCommitHash: null,
++        diff: null,
++        diffIsLoading: false,
++        diffErrorMessage: null
++      });
++      setManualCommitMessage('Update workspace changes');
++      setIsCommitting(false);
+       setLastAction(null);
+       return;
+     }
+@@ -679,6 +830,77 @@
+     void loadTab(activeRepo.rootPath, activeFilePath);
+   }, [activeFilePath, activeRepo, loadTab, route.kind]);
+ 
++  useEffect(() => {
++    if (!activeRepo) {
++      return;
++    }
++
++    if (route.kind !== 'workspace' && route.kind !== 'history' && route.kind !== 'settings') {
++      return;
++    }
++
++    void refreshBranches(activeRepo.rootPath);
++  }, [activeRepo, refreshBranches, route.kind]);
++
++  useEffect(() => {
++    if (!activeRepo || route.kind !== 'history') {
++      setFileHistoryState({
++        isLoading: false,
++        commits: [],
++        errorMessage: null,
++        selectedCommitHash: null,
++        diff: null,
++        diffIsLoading: false,
++        diffErrorMessage: null
++      });
++      return;
++    }
++
++    void loadFileHistory(activeRepo.rootPath, route.filePath);
++  }, [activeRepo, loadFileHistory, route]);
++
++  useEffect(() => {
++    if (!activeRepo || route.kind !== 'history') {
++      return;
++    }
++
++    const selectedCommitHash = fileHistoryState.selectedCommitHash;
++    if (!selectedCommitHash) {
++      setFileHistoryState((current) => ({
++        ...current,
++        diff: null,
++        diffIsLoading: false,
++        diffErrorMessage: null
++      }));
++      return;
++    }
++
++    setFileHistoryState((current) => ({
++      ...current,
++      diffIsLoading: true,
++      diffErrorMessage: null
++    }));
++
++    gitClient
++      .repoFileDiff(activeRepo.rootPath, route.filePath, selectedCommitHash)
++      .then((diff) => {
++        setFileHistoryState((current) => ({
++          ...current,
++          diff,
++          diffIsLoading: false,
++          diffErrorMessage: null
++        }));
++      })
++      .catch((error) => {
++        setFileHistoryState((current) => ({
++          ...current,
++          diff: null,
++          diffIsLoading: false,
++          diffErrorMessage: summarizeError(error)
++        }));
++      });
++  }, [activeRepo, fileHistoryState.selectedCommitHash, route]);
++
+   const openWorkspaceRepo = useCallback(
+     (repo: RepoInfo, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
+       const selectedEntry = registerRepo(repo, source, remoteUrl);
+@@ -760,8 +982,7 @@
+       setWelcomeBusyAction('clone');
+ 
+       try {
+-        const repo = await gitClient.repoInit(destinationPath);
+-        await seedRepoFiles(repo.rootPath, 'clone', remoteUrl);
++        const repo = await gitClient.repoClone(remoteUrl, destinationPath);
+         openWorkspaceRepo(repo, 'clone', remoteUrl);
+       } catch (error) {
+         setWelcomeErrorMessage(`Clone setup failed: ${summarizeError(error)}`);
+@@ -769,7 +990,7 @@
+         setWelcomeBusyAction(null);
+       }
+     },
+-    [cloneDestinationPath, cloneRemoteUrl, openWorkspaceRepo, seedRepoFiles]
++    [cloneDestinationPath, cloneRemoteUrl, openWorkspaceRepo]
+   );
+ 
+   const handleCreateManagedRepo = useCallback(
+@@ -854,6 +1075,266 @@
+     navigate(buildSettingsPath(activeRepo.id));
+   }, [activeRepo, navigate]);
+ 
++  const handleOpenHistory = useCallback(() => {
++    if (!activeRepo || !activeFilePath) {
++      return;
++    }
++
++    navigate(buildHistoryPath(activeRepo.id, activeFilePath));
++  }, [activeFilePath, activeRepo, navigate]);
++
++  const handleHistoryCommitSelection = useCallback((commitHash: string) => {
++    setFileHistoryState((current) => ({
++      ...current,
++      selectedCommitHash: commitHash,
++      diff: null,
++      diffErrorMessage: null
++    }));
++  }, []);
++
++  const handleBranchDraftChange = useCallback((nextValue: string) => {
++    setBranchPanelState((current) => ({
++      ...current,
++      draftBranchName: nextValue
++    }));
++  }, []);
++
++  const handleCreateBranch = useCallback(async () => {
++    if (!activeRepo) {
++      return;
++    }
++
++    const branchName = branchPanelState.draftBranchName.trim();
++    if (!branchName) {
++      setBranchPanelState((current) => ({
++        ...current,
++        errorMessage: 'Branch name cannot be empty.'
++      }));
++      return;
++    }
++
++    setBranchPanelState((current) => ({
++      ...current,
++      isLoading: true,
++      errorMessage: null
++    }));
++
++    try {
++      await gitClient.repoBranchCreate(activeRepo.rootPath, branchName, true);
++      await Promise.all([
++        refreshBranches(activeRepo.rootPath),
++        refreshRepoStatus(activeRepo.rootPath),
++        refreshRepoFiles(activeRepo.rootPath)
++      ]);
++
++      if (route.kind === 'workspace' && activeFilePath) {
++        await loadTab(activeRepo.rootPath, activeFilePath);
++      }
++
++      if (route.kind === 'history' && historyFilePath) {
++        await loadFileHistory(activeRepo.rootPath, historyFilePath);
++      }
++
++      setLastAction(`Switched to branch ${branchName}`);
++    } catch (error) {
++      setBranchPanelState((current) => ({
++        ...current,
++        isLoading: false,
++        errorMessage: summarizeError(error)
++      }));
++    }
++  }, [
++    activeFilePath,
++    activeRepo,
++    branchPanelState.draftBranchName,
++    historyFilePath,
++    loadFileHistory,
++    loadTab,
++    refreshBranches,
++    refreshRepoFiles,
++    refreshRepoStatus,
++    route.kind
++  ]);
++
++  const handleSwitchBranch = useCallback(
++    async (branchName: string) => {
++      if (!activeRepo) {
++        return;
++      }
++
++      setBranchPanelState((current) => ({
++        ...current,
++        isLoading: true,
++        errorMessage: null
++      }));
++
++      try {
++        await gitClient.repoBranchSwitch(activeRepo.rootPath, branchName);
++        await Promise.all([
++          refreshBranches(activeRepo.rootPath),
++          refreshRepoStatus(activeRepo.rootPath),
++          refreshRepoFiles(activeRepo.rootPath)
++        ]);
++
++        if (route.kind === 'workspace' && activeFilePath) {
++          await loadTab(activeRepo.rootPath, activeFilePath);
++        }
++
++        if (route.kind === 'history' && historyFilePath) {
++          await loadFileHistory(activeRepo.rootPath, historyFilePath);
++        }
++
++        setLastAction(`Switched to branch ${branchName}`);
++      } catch (error) {
++        setBranchPanelState((current) => ({
++          ...current,
++          isLoading: false,
++          errorMessage: summarizeError(error)
++        }));
++      }
++    },
++    [
++      activeFilePath,
++      activeRepo,
++      historyFilePath,
++      loadFileHistory,
++      loadTab,
++      refreshBranches,
++      refreshRepoFiles,
++      refreshRepoStatus,
++      route.kind
++    ]
++  );
++
++  const handlePull = useCallback(async () => {
++    if (!activeRepo) {
++      return;
++    }
++
++    setBranchPanelState((current) => ({
++      ...current,
++      isPulling: true,
++      errorMessage: null
++    }));
++
++    try {
++      const response = await gitClient.repoPull(activeRepo.rootPath);
++      await Promise.all([
++        refreshRepoStatus(activeRepo.rootPath),
++        refreshRepoFiles(activeRepo.rootPath),
++        refreshBranches(activeRepo.rootPath)
++      ]);
++
++      if (route.kind === 'workspace' && activeFilePath) {
++        await loadTab(activeRepo.rootPath, activeFilePath);
++      }
++
++      if (route.kind === 'history' && historyFilePath) {
++        await loadFileHistory(activeRepo.rootPath, historyFilePath);
++      }
++
++      setLastAction(`Pull (${response.branch}): ${response.message}`);
++      setBranchPanelState((current) => ({
++        ...current,
++        isPulling: false
++      }));
++    } catch (error) {
++      setBranchPanelState((current) => ({
++        ...current,
++        isPulling: false,
++        errorMessage: summarizeError(error)
++      }));
++    }
++  }, [
++    activeFilePath,
++    activeRepo,
++    historyFilePath,
++    loadFileHistory,
++    loadTab,
++    refreshBranches,
++    refreshRepoFiles,
++    refreshRepoStatus,
++    route.kind
++  ]);
++
++  const handlePush = useCallback(async () => {
++    if (!activeRepo) {
++      return;
++    }
++
++    setBranchPanelState((current) => ({
++      ...current,
++      isPushing: true,
++      errorMessage: null
++    }));
++
++    try {
++      const response = await gitClient.repoPush(activeRepo.rootPath);
++      if (response.status === 'rejected_non_fast_forward') {
++        setBranchPanelState((current) => ({
++          ...current,
++          isPushing: false,
++          errorMessage: response.remediation ?? response.message
++        }));
++        setLastAction(response.message);
++        return;
++      }
++
++      setLastAction(`Push (${response.branch}): ${response.message}`);
++      setBranchPanelState((current) => ({
++        ...current,
++        isPushing: false
++      }));
++    } catch (error) {
++      setBranchPanelState((current) => ({
++        ...current,
++        isPushing: false,
++        errorMessage: summarizeError(error)
++      }));
++    }
++  }, [activeRepo]);
++
++  const handleCommit = useCallback(async () => {
++    if (!activeRepo) {
++      return;
++    }
++
++    const normalizedMessage = manualCommitMessage.trim();
++    if (!normalizedMessage) {
++      setLastAction('Commit message cannot be empty.');
++      return;
++    }
++
++    setIsCommitting(true);
++    try {
++      const commit = await gitClient.repoCommit(activeRepo.rootPath, normalizedMessage);
++      await Promise.all([
++        refreshRepoStatus(activeRepo.rootPath),
++        refreshRepoFiles(activeRepo.rootPath),
++        refreshBranches(activeRepo.rootPath)
++      ]);
++
++      if (route.kind === 'history' && historyFilePath) {
++        await loadFileHistory(activeRepo.rootPath, historyFilePath, commit.hash);
++      }
++
++      setLastAction(`Committed ${commit.hash.slice(0, 8)}: ${commit.message}`);
++    } catch (error) {
++      setLastAction(`Commit failed: ${summarizeError(error)}`);
++    } finally {
++      setIsCommitting(false);
++    }
++  }, [
++    activeRepo,
++    historyFilePath,
++    loadFileHistory,
++    manualCommitMessage,
++    refreshBranches,
++    refreshRepoFiles,
++    refreshRepoStatus,
++    route.kind
++  ]);
++
+   const handlePreviewThemeSelection = useCallback((themeKey: string) => {
+     setThemePreviewKey(themeKey);
+     const nextTheme = getThemeByKey(themeKey);
+@@ -1174,6 +1655,73 @@
+     );
+   }
+ 
++  if (route.kind === 'history') {
++    return (
++      <main className="workspace-layout">
++        <header className="workspace-header">
++          <div>
++            <h1>{activeRepo.label} History</h1>
++            <p>{activeRepo.rootPath}</p>
++            <p>File: {route.filePath}</p>
++          </div>
++          <div className="workspace-header-actions">
++            <button
++              type="button"
++              className="button-secondary"
++              onClick={() => navigate(buildWorkspacePath(activeRepo.id, route.filePath), true)}
++            >
++              Back to file
++            </button>
++            <button type="button" className="button-secondary" onClick={() => navigate('/welcome')}>
++              Back to welcome
++            </button>
++          </div>
++        </header>
++
++        <section className="history-layout">
++          <BranchSwitcher
++            branches={branchPanelState.branches}
++            isLoading={branchPanelState.isLoading}
++            errorMessage={branchPanelState.errorMessage}
++            isPushing={branchPanelState.isPushing}
++            isPulling={branchPanelState.isPulling}
++            draftBranchName={branchPanelState.draftBranchName}
++            onDraftBranchNameChange={handleBranchDraftChange}
++            onCreateBranch={handleCreateBranch}
++            onSwitchBranch={handleSwitchBranch}
++            onRefreshBranches={() => void refreshBranches(activeRepo.rootPath)}
++            onPush={() => void handlePush()}
++            onPull={() => void handlePull()}
++          />
++
++          <CommitList
++            commits={fileHistoryState.commits}
++            isLoading={fileHistoryState.isLoading}
++            errorMessage={fileHistoryState.errorMessage}
++            selectedCommitHash={fileHistoryState.selectedCommitHash}
++            onSelectCommit={handleHistoryCommitSelection}
++          />
++
++          <DiffViewer
++            diff={fileHistoryState.diff}
++            isLoading={fileHistoryState.diffIsLoading}
++            errorMessage={fileHistoryState.diffErrorMessage}
++          />
++        </section>
++
++        <StatusBar
++          repoLabel={activeRepo.label}
++          branch={repoStatus?.branch ?? null}
++          detachedHead={repoStatus?.detachedHead ?? false}
++          hasConflicts={repoStatus?.hasConflicts ?? false}
++          changedFiles={repoStatus?.entries.length ?? 0}
++          activeFileState={describeActiveFileState(repoStatus, route.filePath)}
++          lastAction={lastAction}
++        />
++      </main>
++    );
++  }
++
+   if (route.kind === 'settings') {
+     const selectedThemeKey = themePreviewKey ?? activeRepoThemeOverride ?? systemThemeKey;
+     const selectedTheme =
+@@ -1317,6 +1865,18 @@
+           <p>Editor mode: {EDITOR_MODE_LABELS[activeEditorMode]}</p>
+         </div>
+         <div className="workspace-header-actions">
++          <div className="commit-controls">
++            <input
++              type="text"
++              value={manualCommitMessage}
++              onChange={(event) => setManualCommitMessage(event.target.value)}
++              placeholder="Commit message"
++              aria-label="Commit message"
++            />
++            <button type="button" onClick={() => void handleCommit()} disabled={isCommitting}>
++              {isCommitting ? 'Committing...' : 'Commit'}
++            </button>
++          </div>
+           <div className="mode-toggle-group" role="radiogroup" aria-label="Workspace editing mode">
+             {EDITOR_MODE_OPTIONS.map((modeOption) => {
+               const selected = activeEditorMode === modeOption.value;
+@@ -1334,6 +1894,14 @@
+               );
+             })}
+           </div>
++          <button
++            type="button"
++            className="button-secondary"
++            onClick={handleOpenHistory}
++            disabled={!activeFilePath}
++          >
++            File history
++          </button>
+           <button type="button" className="button-secondary" onClick={handleOpenSettings}>
+             Theme settings
+           </button>
+@@ -1353,6 +1921,20 @@
+         />
+ 
+         <section className="workspace-main">
++          <BranchSwitcher
++            branches={branchPanelState.branches}
++            isLoading={branchPanelState.isLoading}
++            errorMessage={branchPanelState.errorMessage}
++            isPushing={branchPanelState.isPushing}
++            isPulling={branchPanelState.isPulling}
++            draftBranchName={branchPanelState.draftBranchName}
++            onDraftBranchNameChange={handleBranchDraftChange}
++            onCreateBranch={handleCreateBranch}
++            onSwitchBranch={handleSwitchBranch}
++            onRefreshBranches={() => void refreshBranches(activeRepo.rootPath)}
++            onPush={() => void handlePush()}
++            onPull={() => void handlePull()}
++          />
+           <TabBar tabs={workspaceTabs} onSelect={handleSelectTab} onClose={handleCloseTab} />
+           <EditorPane
+             filePath={activeFilePath}
+diff --git a/apps/app-shell/src/components/DiffViewer.tsx b/apps/app-shell/src/components/DiffViewer.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..3a25fe19d5914736104df89a8b763788fad030fd
+--- /dev/null
++++ b/apps/app-shell/src/components/DiffViewer.tsx
+@@ -0,0 +1,39 @@
++import { FileDiffResponse } from '../gitClient';
++
++export interface DiffViewerProps {
++  diff: FileDiffResponse | null;
++  isLoading: boolean;
++  errorMessage: string | null;
++}
++
++export function DiffViewer({ diff, isLoading, errorMessage }: DiffViewerProps) {
++  return (
++    <section className="history-diff-viewer" aria-label="File diff viewer">
++      <header className="panel-header">
++        <h2>Diff</h2>
++      </header>
++
++      {isLoading ? <p className="panel-state">Loading diff...</p> : null}
++      {!isLoading && errorMessage ? <p className="panel-state panel-state-error">{errorMessage}</p> : null}
++      {!isLoading && !errorMessage && !diff ? (
++        <p className="panel-state">Select a commit to view the file diff.</p>
++      ) : null}
++
++      {!isLoading && !errorMessage && diff ? (
++        <div className="diff-content">
++          <p className="panel-state">
++            Commit <code>{diff.commitHash.slice(0, 8)}</code>{' '}
++            {diff.previousCommitHash ? (
++              <>
++                against parent <code>{diff.previousCommitHash.slice(0, 8)}</code>
++              </>
++            ) : (
++              '(initial revision)'
++            )}
++          </p>
++          <pre className="diff-patch">{diff.patch}</pre>
++        </div>
++      ) : null}
++    </section>
++  );
++}
+diff --git a/apps/app-shell/src/gitClient.ts b/apps/app-shell/src/gitClient.ts
+index fa5dca92adf5fe6f1b4a236a56089581742613d5..96de291ffdd9359f06dcbe3ae1f1596515c3cc49
+--- a/apps/app-shell/src/gitClient.ts
++++ b/apps/app-shell/src/gitClient.ts
+@@ -28,6 +28,53 @@
+   entries: RepoStatusEntry[];
+ }
+ 
++export interface CommitResponse {
++  hash: string;
++  message: string;
++  changedFiles: string[];
++}
++
++export interface CommitLogEntry {
++  hash: string;
++  message: string;
++  author: string;
++  timestamp: number;
++  changedFiles: string[];
++}
++
++export interface RepoBranch {
++  name: string;
++  isCurrent: boolean;
++}
++
++export interface RepoBranchChangeResponse {
++  currentBranch: string;
++}
++
++export type RepoPushStatus = 'pushed' | 'rejected_non_fast_forward';
++
++export interface RepoPushResponse {
++  status: RepoPushStatus;
++  branch: string;
++  message: string;
++  remediation: string | null;
++}
++
++export type RepoPullStatus = 'fast_forwarded' | 'up_to_date' | 'manual_merge_required';
++
++export interface RepoPullResponse {
++  status: RepoPullStatus;
++  branch: string;
++  message: string;
++}
++
++export interface FileDiffResponse {
++  filePath: string;
++  commitHash: string;
++  previousCommitHash: string | null;
++  patch: string;
++}
++
+ export interface AutoCommitConfig {
+   enabled: boolean;
+   debounceMs: number;
+@@ -49,6 +96,7 @@
+ export interface GitClient {
+   repoOpen(path: string): Promise<RepoInfo>;
+   repoInit(path: string): Promise<RepoInfo>;
++  repoClone(remoteUrl: string, destinationPath: string): Promise<RepoInfo>;
+   repoFiles(repoPath: string): Promise<string[]>;
+   fileRead(repoPath: string, filePath: string): Promise<FileReadResponse>;
+   fileWrite(
+@@ -64,6 +112,19 @@
+     autoCommit?: AutoCommitConfig
+   ): Promise<FileWriteResponse>;
+   repoStatus(repoPath: string): Promise<RepoStatusResponse>;
++  repoCommit(repoPath: string, message: string): Promise<CommitResponse>;
++  repoLog(repoPath: string, limit?: number): Promise<CommitLogEntry[]>;
++  repoFileLog(repoPath: string, filePath: string, limit?: number): Promise<CommitLogEntry[]>;
++  repoFileDiff(repoPath: string, filePath: string, commitHash: string): Promise<FileDiffResponse>;
++  repoPull(repoPath: string): Promise<RepoPullResponse>;
++  repoPush(repoPath: string): Promise<RepoPushResponse>;
++  repoBranchList(repoPath: string): Promise<RepoBranch[]>;
++  repoBranchCreate(
++    repoPath: string,
++    branchName: string,
++    switchAfterCreate?: boolean
++  ): Promise<RepoBranchChangeResponse>;
++  repoBranchSwitch(repoPath: string, branchName: string): Promise<RepoBranchChangeResponse>;
+ }
+ 
+ interface RawRepoInfo {
+@@ -84,11 +145,66 @@
+   entries: RepoStatusEntry[];
+ }
+ 
++interface RawCommitResponse {
++  hash: string;
++  message: string;
++  changed_files: string[];
++}
++
++interface RawCommitLogEntry {
++  hash: string;
++  message: string;
++  author: string;
++  timestamp: number;
++  changed_files: string[];
++}
++
++interface RawRepoBranch {
++  name: string;
++  is_current: boolean;
++}
++
++interface RawRepoBranchChangeResponse {
++  current_branch: string;
++}
++
++interface RawRepoPushResponse {
++  status: RepoPushStatus;
++  branch: string;
++  message: string;
++  remediation: string | null;
++}
++
++interface RawRepoPullResponse {
++  status: RepoPullStatus;
++  branch: string;
++  message: string;
++}
++
++interface RawFileDiffResponse {
++  file_path: string;
++  commit_hash: string;
++  previous_commit_hash: string | null;
++  patch: string;
++}
++
++interface MockCommit {
++  hash: string;
++  message: string;
++  author: string;
++  timestamp: number;
++  changedFiles: string[];
++  filePatches: Record<string, string>;
++}
++
+ interface MockRepo {
+-  branch: string | null;
++  branch: string;
+   detachedHead: boolean;
+   files: Record<string, string>;
+   dirtyFiles: string[];
++  branches: string[];
++  commits: MockCommit[];
++  remoteUrl: string | null;
+ }
+ 
+ interface MockState {
+@@ -127,6 +243,63 @@
+   };
+ }
+ 
++function mapCommit(raw: RawCommitResponse): CommitResponse {
++  return {
++    hash: raw.hash,
++    message: raw.message,
++    changedFiles: raw.changed_files
++  };
++}
++
++function mapCommitLogEntry(raw: RawCommitLogEntry): CommitLogEntry {
++  return {
++    hash: raw.hash,
++    message: raw.message,
++    author: raw.author,
++    timestamp: raw.timestamp,
++    changedFiles: raw.changed_files
++  };
++}
++
++function mapRepoBranch(raw: RawRepoBranch): RepoBranch {
++  return {
++    name: raw.name,
++    isCurrent: raw.is_current
++  };
++}
++
++function mapRepoBranchChange(raw: RawRepoBranchChangeResponse): RepoBranchChangeResponse {
++  return {
++    currentBranch: raw.current_branch
++  };
++}
++
++function mapRepoPush(raw: RawRepoPushResponse): RepoPushResponse {
++  return {
++    status: raw.status,
++    branch: raw.branch,
++    message: raw.message,
++    remediation: raw.remediation
++  };
++}
++
++function mapRepoPull(raw: RawRepoPullResponse): RepoPullResponse {
++  return {
++    status: raw.status,
++    branch: raw.branch,
++    message: raw.message
++  };
++}
++
++function mapFileDiff(raw: RawFileDiffResponse): FileDiffResponse {
++  return {
++    filePath: raw.file_path,
++    commitHash: raw.commit_hash,
++    previousCommitHash: raw.previous_commit_hash,
++    patch: raw.patch
++  };
++}
++
+ function normalizeRelativePath(filePath: string): string {
+   const pieces = filePath
+     .replace(/\\/g, '/')
+@@ -187,6 +360,15 @@
+       return mapRepoInfo(await invokeCommand<RawRepoInfo>('repo_init', { path }));
+     },
+ 
++    async repoClone(remoteUrl, destinationPath) {
++      return mapRepoInfo(
++        await invokeCommand<RawRepoInfo>('repo_clone', {
++          remoteUrl,
++          destinationPath
++        })
++      );
++    },
++
+     async repoFiles(repoPath) {
+       return invokeCommand<string[]>('repo_files', { repoPath });
+     },
+@@ -240,6 +422,66 @@
+ 
+     async repoStatus(repoPath) {
+       return mapRepoStatus(await invokeCommand<RawRepoStatusResponse>('repo_status', { repoPath }));
++    },
++
++    async repoCommit(repoPath, message) {
++      return mapCommit(await invokeCommand<RawCommitResponse>('repo_commit', { repoPath, message }));
++    },
++
++    async repoLog(repoPath, limit) {
++      const entries = await invokeCommand<RawCommitLogEntry[]>('repo_log', { repoPath, limit });
++      return entries.map(mapCommitLogEntry);
++    },
++
++    async repoFileLog(repoPath, filePath, limit) {
++      const entries = await invokeCommand<RawCommitLogEntry[]>('repo_file_log', {
++        repoPath,
++        filePath: normalizeRelativePath(filePath),
++        limit
++      });
++      return entries.map(mapCommitLogEntry);
++    },
++
++    async repoFileDiff(repoPath, filePath, commitHash) {
++      return mapFileDiff(
++        await invokeCommand<RawFileDiffResponse>('repo_file_diff', {
++          repoPath,
++          filePath: normalizeRelativePath(filePath),
++          commitHash
++        })
++      );
++    },
++
++    async repoPull(repoPath) {
++      return mapRepoPull(await invokeCommand<RawRepoPullResponse>('repo_pull', { repoPath }));
++    },
++
++    async repoPush(repoPath) {
++      return mapRepoPush(await invokeCommand<RawRepoPushResponse>('repo_push', { repoPath }));
++    },
++
++    async repoBranchList(repoPath) {
++      const branches = await invokeCommand<RawRepoBranch[]>('repo_branch_list', { repoPath });
++      return branches.map(mapRepoBranch);
++    },
++
++    async repoBranchCreate(repoPath, branchName, switchAfterCreate = true) {
++      return mapRepoBranchChange(
++        await invokeCommand<RawRepoBranchChangeResponse>('repo_branch_create', {
++          repoPath,
++          branchName,
++          switchAfterCreate
++        })
++      );
++    },
++
++    async repoBranchSwitch(repoPath, branchName) {
++      return mapRepoBranchChange(
++        await invokeCommand<RawRepoBranchChangeResponse>('repo_branch_switch', {
++          repoPath,
++          branchName
++        })
++      );
+     }
+   };
+ }
+@@ -249,7 +491,14 @@
+     branch: repo.branch,
+     detachedHead: repo.detachedHead,
+     files: { ...repo.files },
+-    dirtyFiles: [...repo.dirtyFiles]
++    dirtyFiles: [...repo.dirtyFiles],
++    branches: [...repo.branches],
++    commits: repo.commits.map((commit) => ({
++      ...commit,
++      changedFiles: [...commit.changedFiles],
++      filePatches: { ...commit.filePatches }
++    })),
++    remoteUrl: repo.remoteUrl
+   };
+ }
+ 
+@@ -263,7 +512,10 @@
+           'README.md': DEMO_REPO_MARKDOWN,
+           'docs/spec.md': DEMO_SPEC_MARKDOWN
+         },
+-        dirtyFiles: []
++        dirtyFiles: [],
++        branches: ['main'],
++        commits: [],
++        remoteUrl: null
+       }
+     }
+   };
+@@ -287,19 +539,76 @@
+ 
+     const sanitizedRepos: Record<string, MockRepo> = {};
+     for (const [path, repo] of Object.entries(parsed.repos)) {
+-      if (
+-        typeof path !== 'string' ||
+-        !repo ||
+-        typeof repo !== 'object' ||
+-        typeof repo.branch !== 'string' && repo.branch !== null ||
+-        typeof repo.detachedHead !== 'boolean' ||
+-        !repo.files ||
+-        !repo.dirtyFiles
+-      ) {
++      if (typeof path !== 'string' || !repo || typeof repo !== 'object') {
+         continue;
+       }
+ 
+-      sanitizedRepos[path] = cloneMockRepo(repo as MockRepo);
++      const branch = typeof repo.branch === 'string' && repo.branch ? repo.branch : 'main';
++      const detachedHead = typeof repo.detachedHead === 'boolean' ? repo.detachedHead : false;
++      const files: Record<string, string> =
++        repo.files && typeof repo.files === 'object'
++          ? Object.fromEntries(
++              Object.entries(repo.files as Record<string, unknown>).filter(
++                ([filePath, value]) => typeof filePath === 'string' && typeof value === 'string'
++              )
++            ) as Record<string, string>
++          : {};
++      const dirtyFiles = Array.isArray(repo.dirtyFiles)
++        ? repo.dirtyFiles.filter((entry): entry is string => typeof entry === 'string')
++        : [];
++      const branches = Array.isArray(repo.branches)
++        ? repo.branches.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)
++        : [branch];
++      const commits = Array.isArray(repo.commits)
++        ? repo.commits
++            .map((entry) => {
++              if (!entry || typeof entry !== 'object') {
++                return null;
++              }
++
++              const hash = typeof entry.hash === 'string' ? entry.hash : '';
++              const message = typeof entry.message === 'string' ? entry.message : '';
++              const author = typeof entry.author === 'string' ? entry.author : 'Hyperdoc Mock <mock@hyperdoc.local>';
++              const timestamp =
++                typeof entry.timestamp === 'number' ? entry.timestamp : Math.floor(Date.now() / 1000);
++              const changedFiles = Array.isArray(entry.changedFiles)
++                ? entry.changedFiles.filter((value): value is string => typeof value === 'string')
++                : [];
++              const filePatches: Record<string, string> =
++                entry.filePatches && typeof entry.filePatches === 'object'
++                  ? Object.fromEntries(
++                      Object.entries(entry.filePatches as Record<string, unknown>).filter(
++                        ([filePath, patch]) => typeof filePath === 'string' && typeof patch === 'string'
++                      )
++                    ) as Record<string, string>
++                  : {};
++
++              if (!hash || !message) {
++                return null;
++              }
++
++              return {
++                hash,
++                message,
++                author,
++                timestamp,
++                changedFiles,
++                filePatches
++              } satisfies MockCommit;
++            })
++            .filter((entry): entry is MockCommit => entry !== null)
++        : [];
++      const remoteUrl = typeof repo.remoteUrl === 'string' ? repo.remoteUrl : null;
++
++      sanitizedRepos[path] = {
++        branch,
++        detachedHead,
++        files,
++        dirtyFiles,
++        branches: Array.from(new Set([branch, ...branches])),
++        commits,
++        remoteUrl
++      };
+     }
+ 
+     if (!sanitizedRepos[DEMO_REPO_PATH]) {
+@@ -345,6 +654,23 @@
+     persistMockState(state);
+   }
+ 
++  function buildMockPatch(filePath: string, contents: string): string {
++    const normalizedContent = contents.endsWith('\n') ? contents : `${contents}\n`;
++    const prefixed = normalizedContent
++      .split('\n')
++      .filter((line, index, lines) => !(index === lines.length - 1 && line === ''))
++      .map((line) => `+${line}`)
++      .join('\n');
++    return `diff --git a/${filePath} b/${filePath}\n--- a/${filePath}\n+++ b/${filePath}\n@@\n${prefixed}\n`;
++  }
++
++  function normalizeLimit(limit: number | undefined): number {
++    if (typeof limit !== 'number' || Number.isNaN(limit)) {
++      return 50;
++    }
++    return Math.max(0, Math.floor(limit));
++  }
++
+   return {
+     async repoOpen(path) {
+       const repo = requireRepo(path);
+@@ -369,7 +695,10 @@
+         branch: 'main',
+         detachedHead: false,
+         files: {},
+-        dirtyFiles: []
++        dirtyFiles: [],
++        branches: ['main'],
++        commits: [],
++        remoteUrl: null
+       };
+ 
+       updateRepo(path, repo);
+@@ -381,6 +710,40 @@
+       };
+     },
+ 
++    async repoClone(remoteUrl, destinationPath) {
++      if (state.repos[destinationPath]) {
++        throw new GitClientError(`Repository already exists at ${destinationPath}`, 'UNKNOWN');
++      }
++
++      const sourceRepo = state.repos[remoteUrl];
++      const baseRepo: MockRepo = sourceRepo
++        ? cloneMockRepo(sourceRepo)
++        : {
++            branch: 'main',
++            detachedHead: false,
++            files: {
++              'README.md': `# Cloned Workspace\n\nRemote: ${remoteUrl}\n`,
++              'docs/spec.md': '# Specification\n\n- [ ] Describe cloned project goals\n'
++            },
++            dirtyFiles: [],
++            branches: ['main'],
++            commits: [],
++            remoteUrl
++          };
++
++      updateRepo(destinationPath, {
++        ...baseRepo,
++        dirtyFiles: [],
++        remoteUrl
++      });
++
++      return {
++        rootPath: destinationPath,
++        currentBranch: baseRepo.branch,
++        detachedHead: baseRepo.detachedHead
++      };
++    },
++
+     async repoFiles(repoPath) {
+       const repo = requireRepo(repoPath);
+       return Object.keys(repo.files)
+@@ -457,6 +820,158 @@
+             states: ['working_tree_modified']
+           }))
+       };
++    },
++
++    async repoCommit(repoPath, message) {
++      const repo = requireRepo(repoPath);
++      const normalizedMessage = message.trim();
++      if (!normalizedMessage) {
++        throw new GitClientError('Commit message cannot be empty.', 'UNKNOWN');
++      }
++      if (repo.dirtyFiles.length === 0) {
++        throw new GitClientError('No changes available to commit.', 'UNKNOWN');
++      }
++
++      const timestamp = Math.floor(Date.now() / 1000);
++      const changedFiles = [...repo.dirtyFiles].sort();
++      const filePatches: Record<string, string> = {};
++      changedFiles.forEach((filePath) => {
++        filePatches[filePath] = buildMockPatch(filePath, repo.files[filePath] ?? '');
++      });
++
++      const commit: MockCommit = {
++        hash: `mock-${timestamp.toString(16)}-${Math.random().toString(16).slice(2, 10)}`,
++        message: normalizedMessage,
++        author: 'Hyperdoc Mock <mock@hyperdoc.local>',
++        timestamp,
++        changedFiles,
++        filePatches
++      };
++
++      updateRepo(repoPath, {
++        ...repo,
++        dirtyFiles: [],
++        commits: [commit, ...repo.commits]
++      });
++
++      return {
++        hash: commit.hash,
++        message: commit.message,
++        changedFiles: commit.changedFiles
++      };
++    },
++
++    async repoLog(repoPath, limit) {
++      const repo = requireRepo(repoPath);
++      return repo.commits.slice(0, normalizeLimit(limit)).map((commit) => ({
++        hash: commit.hash,
++        message: commit.message,
++        author: commit.author,
++        timestamp: commit.timestamp,
++        changedFiles: [...commit.changedFiles]
++      }));
++    },
++
++    async repoFileLog(repoPath, filePath, limit) {
++      const repo = requireRepo(repoPath);
++      const normalized = normalizeRelativePath(filePath);
++      return repo.commits
++        .filter((commit) => commit.changedFiles.includes(normalized))
++        .slice(0, normalizeLimit(limit))
++        .map((commit) => ({
++          hash: commit.hash,
++          message: commit.message,
++          author: commit.author,
++          timestamp: commit.timestamp,
++          changedFiles: [...commit.changedFiles]
++        }));
++    },
++
++    async repoFileDiff(repoPath, filePath, commitHash) {
++      const repo = requireRepo(repoPath);
++      const normalized = normalizeRelativePath(filePath);
++      const commit = repo.commits.find((entry) => entry.hash === commitHash);
++      if (!commit) {
++        throw new GitClientError(`Commit not found: ${commitHash}`, 'UNKNOWN');
++      }
++
++      return {
++        filePath: normalized,
++        commitHash: commit.hash,
++        previousCommitHash: null,
++        patch:
++          commit.filePatches[normalized] ??
++          `No textual diff for ${normalized} in commit ${commit.hash}.`
++      };
++    },
++
++    async repoPull(repoPath) {
++      const repo = requireRepo(repoPath);
++      return {
++        status: 'up_to_date',
++        branch: repo.branch,
++        message: 'Already up to date with origin.'
++      };
++    },
++
++    async repoPush(repoPath) {
++      const repo = requireRepo(repoPath);
++      return {
++        status: 'pushed',
++        branch: repo.branch,
++        message: 'Pushed local commits to origin.',
++        remediation: null
++      };
++    },
++
++    async repoBranchList(repoPath) {
++      const repo = requireRepo(repoPath);
++      return repo.branches
++        .slice()
++        .sort()
++        .map((name) => ({
++          name,
++          isCurrent: name === repo.branch
++        }));
++    },
++
++    async repoBranchCreate(repoPath, branchName, switchAfterCreate = true) {
++      const repo = requireRepo(repoPath);
++      const normalizedBranchName = branchName.trim();
++      if (!normalizedBranchName) {
++        throw new GitClientError('Branch name cannot be empty.', 'UNKNOWN');
++      }
++      if (repo.branches.includes(normalizedBranchName)) {
++        throw new GitClientError(`Branch ${normalizedBranchName} already exists.`, 'UNKNOWN');
++      }
++
++      const nextBranch = switchAfterCreate ? normalizedBranchName : repo.branch;
++      updateRepo(repoPath, {
++        ...repo,
++        branch: nextBranch,
++        branches: [...repo.branches, normalizedBranchName]
++      });
++
++      return {
++        currentBranch: nextBranch
++      };
++    },
++
++    async repoBranchSwitch(repoPath, branchName) {
++      const repo = requireRepo(repoPath);
++      const normalizedBranchName = branchName.trim();
++      if (!repo.branches.includes(normalizedBranchName)) {
++        throw new GitClientError(`Branch ${normalizedBranchName} does not exist.`, 'UNKNOWN');
++      }
++
++      updateRepo(repoPath, {
++        ...repo,
++        branch: normalizedBranchName
++      });
++
++      return {
++        currentBranch: normalizedBranchName
++      };
+     }
+   };
+ }
+diff --git a/apps/app-shell/src/styles.css b/apps/app-shell/src/styles.css
+index 6db839e98496ec6228601e1d471aae098b98f237..f802909f5ac5864b9068749386dcbc48b3b9160d
+--- a/apps/app-shell/src/styles.css
++++ b/apps/app-shell/src/styles.css
+@@ -265,7 +265,7 @@
+ 
+ .workspace-main {
+   display: grid;
+-  grid-template-rows: auto 1fr;
++  grid-template-rows: auto auto 1fr;
+   overflow: hidden;
+ }
+ 
+@@ -759,6 +759,107 @@
+   font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
+ }
+ 
++.commit-controls {
++  display: inline-flex;
++  gap: 0.45rem;
++  align-items: center;
++}
++
++.commit-controls input {
++  width: min(280px, 45vw);
++}
++
++.branch-switcher {
++  border: 1px solid var(--line-200);
++  border-radius: 0.85rem;
++  background: var(--surface-panel-strong);
++  display: grid;
++  gap: 0.6rem;
++  padding: 0.6rem;
++}
++
++.branch-switcher-actions {
++  display: flex;
++  gap: 0.45rem;
++}
++
++.branch-create-row {
++  display: grid;
++  gap: 0.45rem;
++  grid-template-columns: minmax(0, 1fr) auto;
++}
++
++.branch-list,
++.commit-list-items {
++  list-style: none;
++  margin: 0;
++  padding: 0;
++  display: grid;
++  gap: 0.35rem;
++}
++
++.branch-item,
++.commit-item {
++  width: 100%;
++  border: 1px solid var(--line-200);
++  border-radius: 0.65rem;
++  background: var(--surface-panel-strong);
++  color: var(--ink-700);
++  text-align: left;
++}
++
++.branch-item-active,
++.commit-item-active {
++  border-color: var(--tab-active-border);
++  background: var(--tab-active-bg);
++  color: var(--ink-900);
++}
++
++.commit-item {
++  display: grid;
++  gap: 0.2rem;
++}
++
++.history-layout {
++  min-height: 0;
++  display: grid;
++  gap: 0.8rem;
++  grid-template-columns: minmax(0, 260px) minmax(0, 330px) minmax(0, 1fr);
++}
++
++.history-commit-list,
++.history-diff-viewer {
++  border: 1px solid var(--line-200);
++  border-radius: 1rem;
++  background: var(--surface-panel);
++  min-height: 0;
++  overflow: auto;
++  padding: 0.6rem;
++  display: grid;
++  gap: 0.6rem;
++  align-content: start;
++}
++
++.diff-content {
++  display: grid;
++  gap: 0.6rem;
++  min-height: 0;
++}
++
++.diff-patch {
++  margin: 0;
++  border: 1px solid var(--line-200);
++  border-radius: 0.7rem;
++  background: #0f1720;
++  color: #e4edf7;
++  padding: 0.7rem;
++  font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
++  font-size: 0.82rem;
++  line-height: 1.45;
++  white-space: pre-wrap;
++  overflow: auto;
++}
++
+ .status-bar {
+   border: 1px solid var(--line-200);
+   border-radius: 1rem;
+@@ -783,6 +884,10 @@
+   .theme-grid {
+     grid-template-columns: repeat(2, minmax(0, 1fr));
+   }
++
++  .history-layout {
++    grid-template-columns: minmax(0, 1fr);
++  }
+ }
+ 
+ @media (max-width: 760px) {
+@@ -815,4 +920,16 @@
+   .theme-grid {
+     grid-template-columns: 1fr;
+   }
++
++  .commit-controls {
++    width: 100%;
++  }
++
++  .commit-controls input {
++    width: 100%;
++  }
++
++  .branch-create-row {
++    grid-template-columns: 1fr;
++  }
+ }
+diff --git a/apps/desktop/src-tauri/src/git_layer.rs b/apps/desktop/src-tauri/src/git_layer.rs
+index 763635a0d8c46c57c069a91f320d62b119d1abb3..607d451a7b0b4198581aef3c973ccff703e071c5
+--- a/apps/desktop/src-tauri/src/git_layer.rs
++++ b/apps/desktop/src-tauri/src/git_layer.rs
+@@ -1,4 +1,7 @@
+-use git2::{Commit, DiffOptions, IndexAddOption, Repository, Signature, Status, StatusOptions};
++use git2::{
++    build::CheckoutBuilder, BranchType, Commit, DiffFormat, DiffOptions, IndexAddOption,
++    Repository, Signature, Status, StatusOptions,
++};
+ use serde::{Deserialize, Serialize};
+ use std::collections::{BTreeSet, HashMap};
+ use std::fs;
+@@ -9,6 +12,9 @@
+ 
+ const DEFAULT_AUTO_COMMIT_DEBOUNCE_MS: u64 = 500;
+ const DEFAULT_AUTO_COMMIT_MESSAGE_TEMPLATE: &str = "Auto-save {{file_path}} at {{timestamp}}";
++const DEFAULT_REPO_LOG_LIMIT: usize = 50;
++const DEFAULT_REMOTE_NAME: &str = "origin";
++const NON_FAST_FORWARD_REMEDIATION: &str = "Pull the latest remote commits, rebase or merge your local branch, then push again. Your local commits are preserved and can be retried after reconciliation.";
+ 
+ #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+ pub struct RepoInfo {
+@@ -84,6 +90,55 @@
+     pub changed_files: Vec<String>,
+ }
+ 
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(rename_all = "snake_case")]
++pub enum RepoPushStatus {
++    Pushed,
++    RejectedNonFastForward,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct RepoPushResponse {
++    pub status: RepoPushStatus,
++    pub branch: String,
++    pub message: String,
++    pub remediation: Option<String>,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(rename_all = "snake_case")]
++pub enum RepoPullStatus {
++    FastForwarded,
++    UpToDate,
++    ManualMergeRequired,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct RepoPullResponse {
++    pub status: RepoPullStatus,
++    pub branch: String,
++    pub message: String,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct RepoBranch {
++    pub name: String,
++    pub is_current: bool,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct RepoBranchChangeResponse {
++    pub current_branch: String,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct FileDiffResponse {
++    pub file_path: String,
++    pub commit_hash: String,
++    pub previous_commit_hash: Option<String>,
++    pub patch: String,
++}
++
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ struct AutoCommitBlock {
+     reason: String,
+@@ -193,6 +248,87 @@
+     repo_info(&repo)
+ }
+ 
++pub fn repo_clone(remote_url: &str, destination_path: &str) -> Result<RepoInfo, String> {
++    Repository::clone(remote_url, Path::new(destination_path)).map_err(stringify_error)?;
++    repo_open(destination_path)
++}
++
++pub fn repo_branch_list(repo_path: &str) -> Result<Vec<RepoBranch>, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let active_branch = current_branch(&repo)?;
++    let mut branches = Vec::new();
++
++    let branch_iter = repo
++        .branches(Some(BranchType::Local))
++        .map_err(stringify_error)?;
++
++    for branch_result in branch_iter {
++        let (branch, _) = branch_result.map_err(stringify_error)?;
++        let Some(name) = branch.name().map_err(stringify_error)? else {
++            continue;
++        };
++
++        branches.push(RepoBranch {
++            name: String::from(name),
++            is_current: active_branch.as_deref() == Some(name),
++        });
++    }
++
++    branches.sort_by(|a, b| a.name.cmp(&b.name));
++    Ok(branches)
++}
++
++pub fn repo_branch_create(
++    repo_path: &str,
++    branch_name: &str,
++    switch_after_create: bool,
++) -> Result<RepoBranchChangeResponse, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let normalized_branch_name = normalized_branch_name(branch_name)?;
++
++    if repo
++        .find_branch(&normalized_branch_name, BranchType::Local)
++        .is_ok()
++    {
++        return Err(format!(
++            "Branch {normalized_branch_name} already exists in this repository."
++        ));
++    }
++
++    let head_commit = repo
++        .head()
++        .and_then(|head| head.peel_to_commit())
++        .map_err(|_| String::from("Cannot create a branch before the first commit exists."))?;
++
++    repo.branch(&normalized_branch_name, &head_commit, false)
++        .map_err(stringify_error)?;
++
++    if switch_after_create {
++        checkout_local_branch(&repo, &normalized_branch_name)?;
++    }
++
++    Ok(RepoBranchChangeResponse {
++        current_branch: active_branch_name(&repo)?,
++    })
++}
++
++pub fn repo_branch_switch(
++    repo_path: &str,
++    branch_name: &str,
++) -> Result<RepoBranchChangeResponse, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let normalized_branch_name = normalized_branch_name(branch_name)?;
++
++    repo.find_branch(&normalized_branch_name, BranchType::Local)
++        .map_err(|_| format!("Branch {normalized_branch_name} does not exist."))?;
++
++    checkout_local_branch(&repo, &normalized_branch_name)?;
++
++    Ok(RepoBranchChangeResponse {
++        current_branch: active_branch_name(&repo)?,
++    })
++}
++
+ pub fn repo_files(repo_path: &str) -> Result<Vec<String>, String> {
+     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+     let repo_root = repo_root(&repo)?;
+@@ -332,6 +468,132 @@
+     })
+ }
+ 
++pub fn repo_pull(repo_path: &str) -> Result<RepoPullResponse, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let branch_name = active_branch_name(&repo)?;
++    let mut remote = origin_remote(&repo)?;
++
++    remote
++        .fetch(&[&branch_name], None, None)
++        .map_err(stringify_error)?;
++
++    let tracking_reference_name = format!("refs/remotes/{DEFAULT_REMOTE_NAME}/{branch_name}");
++    let fetch_head = repo.find_reference(&tracking_reference_name).map_err(|_| {
++        format!(
++            "No upstream tracking branch found for {branch_name}. Push this branch once before pulling."
++        )
++    })?;
++    let fetch_commit = repo
++        .reference_to_annotated_commit(&fetch_head)
++        .map_err(stringify_error)?;
++
++    let (analysis, _) = repo
++        .merge_analysis(&[&fetch_commit])
++        .map_err(stringify_error)?;
++
++    if analysis.is_up_to_date() {
++        return Ok(RepoPullResponse {
++            status: RepoPullStatus::UpToDate,
++            branch: branch_name,
++            message: String::from("Already up to date with origin."),
++        });
++    }
++
++    if analysis.is_fast_forward() {
++        let local_reference_name = format!("refs/heads/{branch_name}");
++        let mut local_reference = repo
++            .find_reference(&local_reference_name)
++            .map_err(stringify_error)?;
++        local_reference
++            .set_target(fetch_commit.id(), "Hyperdoc pull: fast-forward")
++            .map_err(stringify_error)?;
++        repo.set_head(&local_reference_name)
++            .map_err(stringify_error)?;
++        repo.checkout_head(Some(CheckoutBuilder::new().safe()))
++            .map_err(stringify_error)?;
++
++        return Ok(RepoPullResponse {
++            status: RepoPullStatus::FastForwarded,
++            branch: branch_name,
++            message: String::from("Pulled latest commits from origin."),
++        });
++    }
++
++    Ok(RepoPullResponse {
++        status: RepoPullStatus::ManualMergeRequired,
++        branch: branch_name,
++        message: String::from(
++            "Pull requires a merge commit. Reconcile manually in a local git client, then continue in Hyperdoc.",
++        ),
++    })
++}
++
++pub fn repo_push(repo_path: &str) -> Result<RepoPushResponse, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let branch_name = active_branch_name(&repo)?;
++    let mut remote = origin_remote(&repo)?;
++
++    let rejected_reason: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
++    let callback_rejected_reason = Arc::clone(&rejected_reason);
++    let mut callbacks = git2::RemoteCallbacks::new();
++    callbacks.push_update_reference(move |reference, status| {
++        if let Some(reason) = status {
++            if let Ok(mut slot) = callback_rejected_reason.lock() {
++                *slot = Some(format!("{reference}: {reason}"));
++            }
++        }
++        Ok(())
++    });
++
++    let mut push_options = git2::PushOptions::new();
++    push_options.remote_callbacks(callbacks);
++
++    let local_reference_name = format!("refs/heads/{branch_name}");
++    let refspec = format!("{local_reference_name}:{local_reference_name}");
++
++    let push_result = remote.push(&[&refspec], Some(&mut push_options));
++    drop(push_options);
++
++    let rejected_reason = rejected_reason.lock().ok().and_then(|slot| slot.clone());
++
++    match push_result {
++        Ok(()) => {
++            if let Some(reason) = rejected_reason {
++                if is_non_fast_forward_message(&reason) {
++                    return Ok(RepoPushResponse {
++                        status: RepoPushStatus::RejectedNonFastForward,
++                        branch: branch_name,
++                        message: format!("Push rejected: {reason}"),
++                        remediation: Some(String::from(NON_FAST_FORWARD_REMEDIATION)),
++                    });
++                }
++
++                return Err(format!("Push rejected by remote: {reason}"));
++            }
++
++            Ok(RepoPushResponse {
++                status: RepoPushStatus::Pushed,
++                branch: branch_name,
++                message: String::from("Pushed local commits to origin."),
++                remediation: None,
++            })
++        }
++        Err(error) => {
++            let message = stringify_error(error);
++            if is_non_fast_forward_message(&message) {
++                return Ok(RepoPushResponse {
++                    status: RepoPushStatus::RejectedNonFastForward,
++                    branch: branch_name,
++                    message: format!("Push rejected: {message}"),
++                    remediation: Some(String::from(NON_FAST_FORWARD_REMEDIATION)),
++                });
++            }
++
++            Err(format!("Push failed: {message}"))
++        }
++    }
++}
++
+ pub fn repo_commit(repo_path: &str, message: &str) -> Result<CommitResponse, String> {
+     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+ 
+@@ -346,7 +608,7 @@
+ 
+ pub fn repo_log(repo_path: &str, limit: Option<usize>) -> Result<Vec<CommitLogEntry>, String> {
+     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+-    let max_entries = limit.unwrap_or(50);
++    let max_entries = normalized_log_limit(limit);
+ 
+     if max_entries == 0 {
+         return Ok(Vec::new());
+@@ -373,6 +635,173 @@
+     Ok(commits)
+ }
+ 
++pub fn repo_file_log(
++    repo_path: &str,
++    file_path: &str,
++    limit: Option<usize>,
++) -> Result<Vec<CommitLogEntry>, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let normalized_file_path = relative_display_path(file_path)?;
++    let max_entries = normalized_log_limit(limit);
++
++    if max_entries == 0 {
++        return Ok(Vec::new());
++    }
++
++    let mut walk = repo.revwalk().map_err(stringify_error)?;
++    walk.push_head().map_err(stringify_error)?;
++
++    let mut commits = Vec::new();
++    for oid_result in walk {
++        let oid = oid_result.map_err(stringify_error)?;
++        let commit = repo.find_commit(oid).map_err(stringify_error)?;
++        if !commit_touches_file(&repo, &commit, &normalized_file_path)? {
++            continue;
++        }
++
++        commits.push(CommitLogEntry {
++            hash: oid.to_string(),
++            message: String::from(commit.message().unwrap_or("")),
++            author: format_author(commit.author().name(), commit.author().email()),
++            timestamp: commit.time().seconds(),
++            changed_files: commit_changed_files(&repo, &commit)?,
++        });
++
++        if commits.len() >= max_entries {
++            break;
++        }
++    }
++
++    Ok(commits)
++}
++
++pub fn repo_file_diff(
++    repo_path: &str,
++    file_path: &str,
++    commit_hash: &str,
++) -> Result<FileDiffResponse, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let normalized_file_path = relative_display_path(file_path)?;
++    let commit_oid = git2::Oid::from_str(commit_hash)
++        .map_err(|_| format!("Invalid commit hash: {commit_hash}"))?;
++    let commit = repo.find_commit(commit_oid).map_err(stringify_error)?;
++    let commit_tree = commit.tree().map_err(stringify_error)?;
++
++    let previous_commit_hash = if commit.parent_count() > 0 {
++        Some(commit.parent_id(0).map_err(stringify_error)?.to_string())
++    } else {
++        None
++    };
++
++    let mut diff_options = DiffOptions::new();
++    diff_options.pathspec(&normalized_file_path);
++
++    let diff = if commit.parent_count() > 0 {
++        let parent = commit.parent(0).map_err(stringify_error)?;
++        let parent_tree = parent.tree().map_err(stringify_error)?;
++        repo.diff_tree_to_tree(
++            Some(&parent_tree),
++            Some(&commit_tree),
++            Some(&mut diff_options),
++        )
++        .map_err(stringify_error)?
++    } else {
++        repo.diff_tree_to_tree(None, Some(&commit_tree), Some(&mut diff_options))
++            .map_err(stringify_error)?
++    };
++
++    let mut patch = String::new();
++    diff.print(DiffFormat::Patch, |_delta, _hunk, line| {
++        patch.push_str(&String::from_utf8_lossy(line.content()));
++        true
++    })
++    .map_err(stringify_error)?;
++
++    if patch.trim().is_empty() {
++        patch = format!(
++            "No textual diff for {normalized_file_path} in commit {commit_hash}. The file may be unchanged or binary in this revision."
++        );
++    }
++
++    Ok(FileDiffResponse {
++        file_path: normalized_file_path,
++        commit_hash: String::from(commit_hash),
++        previous_commit_hash,
++        patch,
++    })
++}
++
++fn normalized_log_limit(limit: Option<usize>) -> usize {
++    limit.unwrap_or(DEFAULT_REPO_LOG_LIMIT)
++}
++
++fn commit_touches_file(
++    repo: &Repository,
++    commit: &Commit<'_>,
++    normalized_file_path: &str,
++) -> Result<bool, String> {
++    let commit_tree = commit.tree().map_err(stringify_error)?;
++    let mut diff_options = DiffOptions::new();
++    diff_options.pathspec(normalized_file_path);
++
++    let diff = if commit.parent_count() > 0 {
++        let parent = commit.parent(0).map_err(stringify_error)?;
++        let parent_tree = parent.tree().map_err(stringify_error)?;
++        repo.diff_tree_to_tree(
++            Some(&parent_tree),
++            Some(&commit_tree),
++            Some(&mut diff_options),
++        )
++        .map_err(stringify_error)?
++    } else {
++        repo.diff_tree_to_tree(None, Some(&commit_tree), Some(&mut diff_options))
++            .map_err(stringify_error)?
++    };
++
++    Ok(diff.deltas().len() > 0)
++}
++
++fn normalized_branch_name(branch_name: &str) -> Result<String, String> {
++    let trimmed = branch_name.trim();
++    if trimmed.is_empty() {
++        return Err(String::from("Branch name cannot be empty."));
++    }
++
++    Ok(String::from(trimmed))
++}
++
++fn checkout_local_branch(repo: &Repository, branch_name: &str) -> Result<(), String> {
++    let local_reference_name = format!("refs/heads/{branch_name}");
++    repo.set_head(&local_reference_name)
++        .map_err(stringify_error)?;
++    repo.checkout_head(Some(CheckoutBuilder::new().safe()))
++        .map_err(stringify_error)?;
++    Ok(())
++}
++
++fn active_branch_name(repo: &Repository) -> Result<String, String> {
++    current_branch(repo)?.ok_or_else(|| {
++        String::from("No active branch is checked out. Create or switch to a branch first.")
++    })
++}
++
++fn origin_remote(repo: &Repository) -> Result<git2::Remote<'_>, String> {
++    repo.find_remote(DEFAULT_REMOTE_NAME).map_err(|_| {
++        String::from(
++            "Repository has no 'origin' remote configured. Clone the repository or add an origin remote before syncing.",
++        )
++    })
++}
++
++fn is_non_fast_forward_message(message: &str) -> bool {
++    let normalized = message.to_ascii_lowercase();
++    normalized.contains("non-fast-forward")
++        || normalized.contains("non fast forward")
++        || normalized.contains("fetch first")
++        || normalized.contains("failed to push some refs")
++        || normalized.contains("contains commits that are not present locally")
++}
++
+ fn run_auto_commit(repo_path: &str, file_path: &str, template: &str) -> Result<(), String> {
+     if let Some(block) = auto_commit_block(repo_path, file_path)? {
+         return Err(format!("{} {}", block.reason, block.remediation));
+@@ -623,7 +1052,10 @@
+ 
+         let path = entry.path();
+         let file_type = entry.file_type().map_err(|error| {
+-            format!("Failed to inspect file type for {}: {error}", path.display())
++            format!(
++                "Failed to inspect file type for {}: {error}",
++                path.display()
++            )
+         })?;
+ 
+         if file_type.is_dir() {
+diff --git a/apps/desktop/src-tauri/src/lib.rs b/apps/desktop/src-tauri/src/lib.rs
+index d8d5224a6453b5836a48ae24b870b66cac077dbb..d371372e93c9ec67accc3f345fd6dfe44d9ccc32
+--- a/apps/desktop/src-tauri/src/lib.rs
++++ b/apps/desktop/src-tauri/src/lib.rs
+@@ -21,6 +21,11 @@
+ }
+ 
+ #[tauri::command]
++fn repo_clone(remote_url: String, destination_path: String) -> Result<git_layer::RepoInfo, String> {
++    git_layer::repo_clone(&remote_url, &destination_path)
++}
++
++#[tauri::command]
+ fn repo_files(repo_path: String) -> Result<Vec<String>, String> {
+     git_layer::repo_files(&repo_path)
+ }
+@@ -70,11 +75,47 @@
+ }
+ 
+ #[tauri::command]
++fn repo_pull(repo_path: String) -> Result<git_layer::RepoPullResponse, String> {
++    git_layer::repo_pull(&repo_path)
++}
++
++#[tauri::command]
++fn repo_push(repo_path: String) -> Result<git_layer::RepoPushResponse, String> {
++    git_layer::repo_push(&repo_path)
++}
++
++#[tauri::command]
+ fn repo_commit(repo_path: String, message: String) -> Result<git_layer::CommitResponse, String> {
+     git_layer::repo_commit(&repo_path, &message)
+ }
+ 
+ #[tauri::command]
++fn repo_branch_list(repo_path: String) -> Result<Vec<git_layer::RepoBranch>, String> {
++    git_layer::repo_branch_list(&repo_path)
++}
++
++#[tauri::command]
++fn repo_branch_create(
++    repo_path: String,
++    branch_name: String,
++    switch_after_create: Option<bool>,
++) -> Result<git_layer::RepoBranchChangeResponse, String> {
++    git_layer::repo_branch_create(
++        &repo_path,
++        &branch_name,
++        switch_after_create.unwrap_or(true),
++    )
++}
++
++#[tauri::command]
++fn repo_branch_switch(
++    repo_path: String,
++    branch_name: String,
++) -> Result<git_layer::RepoBranchChangeResponse, String> {
++    git_layer::repo_branch_switch(&repo_path, &branch_name)
++}
++
++#[tauri::command]
+ fn repo_log(
+     repo_path: String,
+     limit: Option<usize>,
+@@ -82,6 +123,24 @@
+     git_layer::repo_log(&repo_path, limit)
+ }
+ 
++#[tauri::command]
++fn repo_file_log(
++    repo_path: String,
++    file_path: String,
++    limit: Option<usize>,
++) -> Result<Vec<git_layer::CommitLogEntry>, String> {
++    git_layer::repo_file_log(&repo_path, &file_path, limit)
++}
++
++#[tauri::command]
++fn repo_file_diff(
++    repo_path: String,
++    file_path: String,
++    commit_hash: String,
++) -> Result<git_layer::FileDiffResponse, String> {
++    git_layer::repo_file_diff(&repo_path, &file_path, &commit_hash)
++}
++
+ pub fn run() {
+     tauri::Builder::default()
+         .manage(AppState::default())
+@@ -89,13 +148,21 @@
+             healthcheck,
+             repo_init,
+             repo_open,
++            repo_clone,
+             repo_files,
+             file_read,
+             file_write,
+             file_write_binary,
+             repo_status,
++            repo_pull,
++            repo_push,
+             repo_commit,
+-            repo_log
++            repo_branch_list,
++            repo_branch_create,
++            repo_branch_switch,
++            repo_log,
++            repo_file_log,
++            repo_file_diff
+         ])
+         .run(tauri::generate_context!())
+         .expect("failed to run Hyperdoc Tauri application");
+diff --git a/apps/desktop/src-tauri/tests/git_layer_int.rs b/apps/desktop/src-tauri/tests/git_layer_int.rs
+index e750dc989640ef09afa10ff43a60056e04590abf..f18b4ebaf782212bd0c38fff0d82d61b38abb519
+--- a/apps/desktop/src-tauri/tests/git_layer_int.rs
++++ b/apps/desktop/src-tauri/tests/git_layer_int.rs
+@@ -1,7 +1,9 @@
+ use git2::Repository;
+ use hyperdoc_desktop_lib::git_layer::{
+-    file_write, file_write_bytes, repo_commit, repo_files, repo_init, repo_log, repo_open,
+-    repo_status, AutoCommitConfig, AutoCommitManager, AutoCommitOutcome,
++    file_write, file_write_bytes, repo_branch_create, repo_branch_list, repo_branch_switch,
++    repo_clone, repo_commit, repo_file_diff, repo_file_log, repo_files, repo_init, repo_log,
++    repo_open, repo_pull, repo_push, repo_status, AutoCommitConfig, AutoCommitManager,
++    AutoCommitOutcome, RepoPullStatus, RepoPushStatus,
+ };
+ use std::fs;
+ use std::path::Path;
+@@ -74,6 +76,47 @@
+     String::from_utf8(blob.content().to_vec()).expect("blob is utf-8")
+ }
+ 
++fn setup_remote_fixture() -> (TempDir, String, String) {
++    let fixture_dir = tempdir().expect("create remote fixture tempdir");
++    let remote_path = fixture_dir.path().join("origin.git");
++    Repository::init_bare(&remote_path).expect("init bare remote");
++
++    let seed_path = fixture_dir.path().join("seed");
++    fs::create_dir_all(&seed_path).expect("create seed directory");
++    let manager = AutoCommitManager::default();
++    let seed_repo_path = seed_path.to_string_lossy().to_string();
++    repo_init(&seed_repo_path).expect("init seed repository");
++    file_write(
++        &seed_repo_path,
++        "README.md",
++        "# Seed\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write seed README");
++    repo_commit(&seed_repo_path, "Initial seed commit").expect("commit seed README");
++
++    let seed_repo = Repository::open(&seed_repo_path).expect("open seed repo");
++    let branch_name = seed_repo
++        .head()
++        .expect("seed head")
++        .shorthand()
++        .expect("seed branch shorthand")
++        .to_string();
++
++    let remote_url = remote_path.to_string_lossy().to_string();
++    let mut remote = seed_repo
++        .remote("origin", &remote_url)
++        .expect("configure seed remote");
++    let local_reference_name = format!("refs/heads/{branch_name}");
++    let refspec = format!("{local_reference_name}:{local_reference_name}");
++    remote
++        .push(&[&refspec], None)
++        .expect("push seed commit to bare remote");
++
++    (fixture_dir, remote_url, branch_name)
++}
++
+ #[test]
+ fn init_and_open_repository_returns_expected_metadata() {
+     let (_temp_dir, repo_path, _manager) = init_repo();
+@@ -168,7 +211,10 @@
+     .expect("write non-markdown file");
+ 
+     let files = repo_files(&repo_path).expect("list repository files");
+-    assert_eq!(files, vec![String::from("README.md"), String::from("docs/spec.md")]);
++    assert_eq!(
++        files,
++        vec![String::from("README.md"), String::from("docs/spec.md")]
++    );
+ }
+ 
+ #[test]
+@@ -344,3 +390,143 @@
+     let log_entries = repo_log(&repo_path, Some(20)).expect("log after detached save");
+     assert_eq!(log_entries.len(), baseline_log_len);
+ }
++
++#[test]
++fn clone_branch_and_file_history_workflow_succeeds() {
++    let (fixture_dir, remote_url, _seed_branch) = setup_remote_fixture();
++    let clone_path = fixture_dir.path().join("clone-workflow");
++    let clone_repo_path = clone_path.to_string_lossy().to_string();
++    let manager = AutoCommitManager::default();
++
++    let clone_info = repo_clone(&remote_url, &clone_repo_path).expect("clone repository");
++    assert_eq!(
++        fs::canonicalize(&clone_info.root_path).expect("canonical clone root"),
++        fs::canonicalize(&clone_repo_path).expect("canonical clone path")
++    );
++
++    let listed_branches = repo_branch_list(&clone_repo_path).expect("list branches");
++    assert!(!listed_branches.is_empty());
++    assert!(listed_branches.iter().any(|branch| branch.is_current));
++
++    let branch_change = repo_branch_create(&clone_repo_path, "draft/spec-v2", true)
++        .expect("create and switch branch");
++    assert_eq!(branch_change.current_branch, "draft/spec-v2");
++
++    let switched = repo_branch_switch(&clone_repo_path, "draft/spec-v2").expect("switch branch");
++    assert_eq!(switched.current_branch, "draft/spec-v2");
++
++    file_write(
++        &clone_repo_path,
++        "docs/spec.md",
++        "# Draft Spec v2\n\nUpdated from workflow test.\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write branch file");
++    repo_commit(&clone_repo_path, "Draft spec v2").expect("commit draft file");
++
++    let push_response = repo_push(&clone_repo_path).expect("push draft branch");
++    assert_eq!(push_response.status, RepoPushStatus::Pushed);
++
++    let remote_repo = Repository::open_bare(&remote_url).expect("open bare remote");
++    assert!(remote_repo
++        .find_reference("refs/heads/draft/spec-v2")
++        .is_ok());
++
++    let file_log = repo_file_log(&clone_repo_path, "docs/spec.md", Some(10)).expect("file log");
++    assert!(!file_log.is_empty());
++    assert_eq!(file_log[0].message, "Draft spec v2");
++
++    let file_diff =
++        repo_file_diff(&clone_repo_path, "docs/spec.md", &file_log[0].hash).expect("file diff");
++    assert_eq!(file_diff.file_path, "docs/spec.md");
++    assert!(file_diff.patch.contains("Draft Spec v2"));
++}
++
++#[test]
++fn push_and_pull_sync_between_two_local_clones() {
++    let (fixture_dir, remote_url, _seed_branch) = setup_remote_fixture();
++    let clone_a_path = fixture_dir.path().join("clone-a");
++    let clone_b_path = fixture_dir.path().join("clone-b");
++    let clone_a_repo_path = clone_a_path.to_string_lossy().to_string();
++    let clone_b_repo_path = clone_b_path.to_string_lossy().to_string();
++    let manager = AutoCommitManager::default();
++
++    repo_clone(&remote_url, &clone_a_repo_path).expect("clone A");
++    repo_clone(&remote_url, &clone_b_repo_path).expect("clone B");
++
++    file_write(
++        &clone_a_repo_path,
++        "README.md",
++        "# Seed\n\nUpdated by clone A.\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write README in clone A");
++    repo_commit(&clone_a_repo_path, "Clone A update").expect("commit clone A update");
++
++    let push_response = repo_push(&clone_a_repo_path).expect("push clone A update");
++    assert_eq!(push_response.status, RepoPushStatus::Pushed);
++
++    let pull_response = repo_pull(&clone_b_repo_path).expect("pull into clone B");
++    assert!(matches!(
++        pull_response.status,
++        RepoPullStatus::FastForwarded | RepoPullStatus::UpToDate
++    ));
++
++    let pulled_contents = head_file_contents(&clone_b_repo_path, "README.md");
++    assert_eq!(pulled_contents, "# Seed\n\nUpdated by clone A.\n");
++}
++
++#[test]
++fn non_fast_forward_push_returns_remediation_and_keeps_local_commit() {
++    let (fixture_dir, remote_url, _seed_branch) = setup_remote_fixture();
++    let clone_a_path = fixture_dir.path().join("clone-a-nff");
++    let clone_b_path = fixture_dir.path().join("clone-b-nff");
++    let clone_a_repo_path = clone_a_path.to_string_lossy().to_string();
++    let clone_b_repo_path = clone_b_path.to_string_lossy().to_string();
++    let manager = AutoCommitManager::default();
++
++    repo_clone(&remote_url, &clone_a_repo_path).expect("clone A");
++    repo_clone(&remote_url, &clone_b_repo_path).expect("clone B");
++
++    file_write(
++        &clone_a_repo_path,
++        "README.md",
++        "# Seed\n\nChange from clone A.\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write clone A change");
++    repo_commit(&clone_a_repo_path, "Clone A commit").expect("commit clone A change");
++    repo_push(&clone_a_repo_path).expect("push clone A change");
++
++    file_write(
++        &clone_b_repo_path,
++        "README.md",
++        "# Seed\n\nConflicting change from clone B.\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write clone B change");
++    repo_commit(&clone_b_repo_path, "Clone B commit").expect("commit clone B change");
++
++    let rejected_push = repo_push(&clone_b_repo_path).expect("non-fast-forward push response");
++    assert_eq!(rejected_push.status, RepoPushStatus::RejectedNonFastForward);
++    assert!(rejected_push
++        .message
++        .to_lowercase()
++        .contains("push rejected"));
++    assert!(rejected_push
++        .remediation
++        .as_deref()
++        .unwrap_or("")
++        .contains("Pull the latest remote commits"));
++
++    let local_log = repo_log(&clone_b_repo_path, Some(10)).expect("clone B log");
++    assert_eq!(local_log[0].message, "Clone B commit");
++    assert_eq!(
++        head_file_contents(&clone_b_repo_path, "README.md"),
++        "# Seed\n\nConflicting change from clone B.\n"
++    );
++}
+
+tokens used
+360,859
+Implemented US-012 end-to-end.
+
+- Rust git workflow expansion in [git_layer.rs](/Users/lars/hyperdoc/apps/desktop/src-tauri/src/git_layer.rs) and command wiring in [lib.rs](/Users/lars/hyperdoc/apps/desktop/src-tauri/src/lib.rs):
+  - `repo_clone`, `repo_pull`, `repo_push`
+  - `repo_branch_list`, `repo_branch_create`, `repo_branch_switch`
+  - `repo_file_log`, `repo_file_diff`
+  - non-fast-forward push returns structured remediation without dropping local commits
+- Integration coverage added in [git_layer_int.rs](/Users/lars/hyperdoc/apps/desktop/src-tauri/tests/git_layer_int.rs):
+  - clone + branch workflow (`draft/spec-v2`)
+  - push/pull between two local clones
+  - non-fast-forward push rejection with local commit retained
+- Frontend/UI updates:
+  - Route `/repo/:repoId/history/:filePath` in [App.tsx](/Users/lars/hyperdoc/apps/app-shell/src/App.tsx)
+  - New components:
+    - [BranchSwitcher.tsx](/Users/lars/hyperdoc/apps/app-shell/src/components/BranchSwitcher.tsx)
+    - [CommitList.tsx](/Users/lars/hyperdoc/apps/app-shell/src/components/CommitList.tsx)
+    - [DiffViewer.tsx](/Users/lars/hyperdoc/apps/app-shell/src/components/DiffViewer.tsx)
+  - Git client expansion (tauri + mock) in [gitClient.ts](/Users/lars/hyperdoc/apps/app-shell/src/gitClient.ts)
+  - Styling for history/branch UI in [styles.css](/Users/lars/hyperdoc/apps/app-shell/src/styles.css)
+
+Verification completed:
+- `npm run lint` PASS
+- `npm run typecheck` PASS
+- `npm run test:unit` PASS
+- `npm run test:integration` PASS
+- `npm run test:e2e` PASS
+- `cargo test` PASS
+- `cargo clippy -- -D warnings` PASS
+- `npm run build` PASS
+- `npm run build:desktop` PASS
+- `npm run test:installers` PASS
+- `HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev` PASS
+- Browser verification (dev-browser) PASS, screenshot: [us012-history-ui.png](/Users/lars/hyperdoc/.ralph/runs/us012-history-ui.png)
+
+Security/performance/regression audit completed:
+- Security: preserved repo-relative path validation and explicit non-fast-forward remediation path.
+- Performance: no heavy polling loops; history/diff fetches are route/selection scoped.
+- Regression: existing quality gates and Rust/unit/integration suites passed.
+
+Progress log appended:
+- [progress.md](/Users/lars/hyperdoc/.ralph/progress.md)
+
+Commits created:
+- `8d4a278 feat(git-workflow): expand clone sync and history`
+- `a0d1f29 chore(progress): record us-012 run outcomes`
+- `be87bc0 chore(progress): sync iteration log tail`
+
+Current post-commit status:
+- `.ralph/runs/run-20260409-142043-1362-iter-12.log` remains modified (runtime log tail updates).
+
+<promise>COMPLETE</promise>

@@ -1,8 +1,10 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  MarkdownEditorViewState,
   MarkdownImageFileInsertRequest,
   MarkdownImageFileInsertResult
 } from '@hyperdoc/editor';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   applyTheme,
   getDefaultThemeKey,
@@ -17,6 +19,14 @@ import { DiffViewer } from './components/DiffViewer';
 import { SidebarFileTree } from './components/SidebarFileTree';
 import { StatusBar } from './components/StatusBar';
 import { TabBar } from './components/TabBar';
+import {
+  createWorkspaceTabState,
+  getDirtyTabPaths,
+  markTabMarkdown,
+  markTabSaved,
+  moveTabByStep,
+  type WorkspaceTabState
+} from './workspaceTabs';
 import {
   EDITOR_MODE_LABELS,
   EDITOR_MODE_OPTIONS,
@@ -66,13 +76,6 @@ interface RepoFilesState {
   errorMessage: string | null;
 }
 
-interface TabState {
-  isLoading: boolean;
-  isSaving: boolean;
-  markdown: string;
-  errorMessage: string | null;
-}
-
 interface InitPrompt {
   path: string;
   details: string;
@@ -99,6 +102,12 @@ interface FileHistoryState {
 
 type RepoThemeOverrides = Record<string, string>;
 type RepoEditorModeOverrides = Record<string, string>;
+type DirtyCloseDecision = 'save' | 'discard' | 'cancel';
+
+interface DirtyClosePromptState {
+  isOpen: boolean;
+  dirtyTabs: string[];
+}
 
 const REPO_REGISTRY_KEY = 'hyperdoc.repo-registry.v1';
 const REPO_THEME_OVERRIDES_KEY = 'hyperdoc.repo-theme-overrides.v1';
@@ -415,6 +424,39 @@ function summarizeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function sameEditorViewState(
+  left: MarkdownEditorViewState | null,
+  right: MarkdownEditorViewState | null
+): boolean {
+  if (!left || !right) {
+    return left === right;
+  }
+
+  return (
+    left.visual.selectionStart === right.visual.selectionStart &&
+    left.visual.selectionEnd === right.visual.selectionEnd &&
+    left.visual.scrollTop === right.visual.scrollTop &&
+    left.source.selectionStart === right.source.selectionStart &&
+    left.source.selectionEnd === right.source.selectionEnd &&
+    left.source.scrollTop === right.source.scrollTop
+  );
+}
+
+function defaultEditorViewState(): MarkdownEditorViewState {
+  return {
+    visual: {
+      selectionStart: 1,
+      selectionEnd: 1,
+      scrollTop: 0
+    },
+    source: {
+      selectionStart: 0,
+      selectionEnd: 0,
+      scrollTop: 0
+    }
+  };
+}
+
 function describeActiveFileState(status: RepoStatusResponse | null, filePath: string | null): string {
   if (!filePath) {
     return 'No file selected';
@@ -461,7 +503,14 @@ export function App() {
   });
   const [repoStatus, setRepoStatus] = useState<RepoStatusResponse | null>(null);
   const [tabOrder, setTabOrder] = useState<string[]>([]);
-  const [tabs, setTabs] = useState<Record<string, TabState>>({});
+  const [tabs, setTabs] = useState<Record<string, WorkspaceTabState>>({});
+  const [closedTabs, setClosedTabs] = useState<Record<string, WorkspaceTabState>>({});
+  const [dirtyClosePromptState, setDirtyClosePromptState] = useState<DirtyClosePromptState>({
+    isOpen: false,
+    dirtyTabs: []
+  });
+  const [isCompactWorkspaceLayout, setIsCompactWorkspaceLayout] = useState(false);
+  const [isSidebarVisible, setIsSidebarVisible] = useState(true);
   const [branchPanelState, setBranchPanelState] = useState<BranchPanelState>({
     isLoading: false,
     isPushing: false,
@@ -482,6 +531,11 @@ export function App() {
   const [manualCommitMessage, setManualCommitMessage] = useState('Update workspace changes');
   const [isCommitting, setIsCommitting] = useState(false);
   const [lastAction, setLastAction] = useState<string | null>(null);
+  const tabsRef = useRef(tabs);
+  const tabOrderRef = useRef(tabOrder);
+  const activeRepoRef = useRef<RepoRegistryEntry | null>(null);
+  const closeDecisionResolverRef = useRef<((decision: DirtyCloseDecision) => void) | null>(null);
+  const bypassNextCloseRequestRef = useRef(false);
 
   const activeRepo =
     route.kind === 'workspace' || route.kind === 'settings' || route.kind === 'history'
@@ -490,6 +544,7 @@ export function App() {
   const activeFilePath = route.kind === 'workspace' ? route.filePath : null;
   const historyFilePath = route.kind === 'history' ? route.filePath : null;
   const settingsRepoId = route.kind === 'settings' ? route.repoId : null;
+  const dirtyTabPaths = useMemo(() => getDirtyTabPaths(tabOrder, tabs), [tabOrder, tabs]);
 
   const systemThemeKey = useMemo(() => getDefaultThemeKey(prefersDarkMode), [prefersDarkMode]);
   const activeRepoThemeOverride = activeRepo ? repoThemeOverrides[activeRepo.id] ?? null : null;
@@ -502,6 +557,18 @@ export function App() {
   const themeKeyToApply = themePreviewKey ?? activeRepoThemeOverride ?? systemThemeKey;
   const activeTheme =
     getThemeByKey(themeKeyToApply) ?? getThemeByKey(SAFE_DEFAULT_THEME_KEY) ?? THEMES[0];
+
+  useEffect(() => {
+    tabsRef.current = tabs;
+  }, [tabs]);
+
+  useEffect(() => {
+    tabOrderRef.current = tabOrder;
+  }, [tabOrder]);
+
+  useEffect(() => {
+    activeRepoRef.current = activeRepo;
+  }, [activeRepo]);
 
   const navigate = useCallback((nextPathname: string, replace = false) => {
     if (typeof window !== 'undefined') {
@@ -544,6 +611,29 @@ export function App() {
 
     const handleMediaQueryChange = (event: MediaQueryListEvent) => {
       setPrefersDarkMode(event.matches);
+    };
+
+    mediaQuery.addEventListener('change', handleMediaQueryChange);
+    return () => mediaQuery.removeEventListener('change', handleMediaQueryChange);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+
+    const mediaQuery = window.matchMedia('(max-width: 760px)');
+    const applyLayoutMode = (matches: boolean) => {
+      setIsCompactWorkspaceLayout(matches);
+      if (!matches) {
+        setIsSidebarVisible(true);
+      }
+    };
+
+    applyLayoutMode(mediaQuery.matches);
+
+    const handleMediaQueryChange = (event: MediaQueryListEvent) => {
+      applyLayoutMode(event.matches);
     };
 
     mediaQuery.addEventListener('change', handleMediaQueryChange);
@@ -644,30 +734,38 @@ export function App() {
           isLoading: true,
           isSaving: false,
           markdown: currentTab?.markdown ?? '',
-          errorMessage: null
+          savedMarkdown: currentTab?.savedMarkdown ?? '',
+          isDirty: currentTab?.isDirty ?? false,
+          errorMessage: null,
+          viewState: currentTab?.viewState ?? null
         }
       };
     });
 
     try {
       const response = await gitClient.fileRead(repoPath, filePath);
-      setTabs((currentTabs) => ({
-        ...currentTabs,
-        [filePath]: {
-          isLoading: false,
-          isSaving: false,
-          markdown: response.contents,
-          errorMessage: null
-        }
-      }));
+      const loadedTab = createWorkspaceTabState(response.contents);
+      setTabs((currentTabs) => {
+        const currentTab = currentTabs[filePath];
+        return {
+          ...currentTabs,
+          [filePath]: {
+            ...loadedTab,
+            viewState: currentTab?.viewState ?? null
+          }
+        };
+      });
     } catch (error) {
       setTabs((currentTabs) => ({
         ...currentTabs,
         [filePath]: {
           isLoading: false,
           isSaving: false,
-          markdown: '',
-          errorMessage: `Unable to open ${filePath}: ${summarizeError(error)}`
+          markdown: currentTabs[filePath]?.markdown ?? '',
+          savedMarkdown: currentTabs[filePath]?.savedMarkdown ?? '',
+          isDirty: currentTabs[filePath]?.isDirty ?? false,
+          errorMessage: `Unable to open ${filePath}: ${summarizeError(error)}`,
+          viewState: currentTabs[filePath]?.viewState ?? null
         }
       }));
     }
@@ -747,6 +845,7 @@ export function App() {
       setRepoStatus(null);
       setTabOrder([]);
       setTabs({});
+      setClosedTabs({});
       setBranchPanelState({
         isLoading: false,
         isPushing: false,
@@ -766,6 +865,11 @@ export function App() {
       });
       setManualCommitMessage('Update workspace changes');
       setIsCommitting(false);
+      setDirtyClosePromptState({
+        isOpen: false,
+        dirtyTabs: []
+      });
+      setIsSidebarVisible(true);
       setLastAction(null);
       return;
     }
@@ -782,6 +886,8 @@ export function App() {
     setRepoStatus(null);
     setTabOrder([]);
     setTabs({});
+    setClosedTabs({});
+    setIsSidebarVisible(true);
     setLastAction(`Opened ${activeRepo.label}`);
 
     let cancelled = false;
@@ -827,8 +933,37 @@ export function App() {
         : [...currentTabOrder, activeFilePath]
     );
 
+    const openTab = tabs[activeFilePath];
+    if (openTab) {
+      return;
+    }
+
+    const recentlyClosedTab = closedTabs[activeFilePath];
+    if (recentlyClosedTab) {
+      setTabs((currentTabs) => {
+        if (currentTabs[activeFilePath]) {
+          return currentTabs;
+        }
+
+        return {
+          ...currentTabs,
+          [activeFilePath]: recentlyClosedTab
+        };
+      });
+      setClosedTabs((currentTabs) => {
+        if (!currentTabs[activeFilePath]) {
+          return currentTabs;
+        }
+
+        const nextTabs = { ...currentTabs };
+        delete nextTabs[activeFilePath];
+        return nextTabs;
+      });
+      return;
+    }
+
     void loadTab(activeRepo.rootPath, activeFilePath);
-  }, [activeFilePath, activeRepo, loadTab, route.kind]);
+  }, [activeFilePath, activeRepo, closedTabs, loadTab, route.kind, tabs]);
 
   useEffect(() => {
     if (!activeRepo) {
@@ -1019,15 +1154,72 @@ export function App() {
     [managedPath, openWorkspaceRepo, seedRepoFiles]
   );
 
+  const syncTabViewStateFromDom = useCallback((filePath: string | null) => {
+    if (!filePath || typeof document === 'undefined') {
+      return;
+    }
+
+    const sourceTextarea = document.querySelector('textarea.hyperdoc-editor-source');
+    const visualScrollContainer = document.querySelector('.hyperdoc-editor-scroll-container');
+
+    setTabs((currentTabs) => {
+      const currentTab = currentTabs[filePath];
+      if (!currentTab) {
+        return currentTabs;
+      }
+
+      const currentViewState = currentTab.viewState ?? defaultEditorViewState();
+      const nextViewState: MarkdownEditorViewState = {
+        visual: {
+          ...currentViewState.visual
+        },
+        source: {
+          ...currentViewState.source
+        }
+      };
+
+      if (sourceTextarea instanceof HTMLTextAreaElement) {
+        nextViewState.source = {
+          selectionStart: sourceTextarea.selectionStart,
+          selectionEnd: sourceTextarea.selectionEnd,
+          scrollTop: sourceTextarea.scrollTop
+        };
+      } else if (visualScrollContainer instanceof HTMLElement) {
+        nextViewState.visual = {
+          ...nextViewState.visual,
+          scrollTop: visualScrollContainer.scrollTop
+        };
+      }
+
+      if (sameEditorViewState(currentTab.viewState, nextViewState)) {
+        return currentTabs;
+      }
+
+      return {
+        ...currentTabs,
+        [filePath]: {
+          ...currentTab,
+          viewState: nextViewState
+        }
+      };
+    });
+  }, []);
+
   const handleSelectFile = useCallback(
     (filePath: string) => {
       if (!activeRepo) {
         return;
       }
 
+      syncTabViewStateFromDom(activeFilePath);
+
+      if (isCompactWorkspaceLayout) {
+        setIsSidebarVisible(false);
+      }
+
       navigate(buildWorkspacePath(activeRepo.id, filePath));
     },
-    [activeRepo, navigate]
+    [activeFilePath, activeRepo, isCompactWorkspaceLayout, navigate, syncTabViewStateFromDom]
   );
 
   const handleSelectTab = useCallback(
@@ -1036,15 +1228,31 @@ export function App() {
         return;
       }
 
+      syncTabViewStateFromDom(activeFilePath);
+
+      if (isCompactWorkspaceLayout) {
+        setIsSidebarVisible(false);
+      }
+
       navigate(buildWorkspacePath(activeRepo.id, filePath));
     },
-    [activeRepo, navigate]
+    [activeFilePath, activeRepo, isCompactWorkspaceLayout, navigate, syncTabViewStateFromDom]
   );
 
   const handleCloseTab = useCallback(
     (filePath: string) => {
       if (!activeRepo) {
         return;
+      }
+
+      syncTabViewStateFromDom(activeFilePath);
+
+      const closingTab = tabs[filePath];
+      if (closingTab) {
+        setClosedTabs((currentTabs) => ({
+          ...currentTabs,
+          [filePath]: closingTab
+        }));
       }
 
       setTabs((currentTabs) => {
@@ -1064,8 +1272,16 @@ export function App() {
         return nextTabOrder;
       });
     },
-    [activeFilePath, activeRepo, navigate]
+    [activeFilePath, activeRepo, navigate, syncTabViewStateFromDom, tabs]
   );
+
+  const handleMoveTab = useCallback((filePath: string, direction: 'left' | 'right') => {
+    setTabOrder((currentTabOrder) => moveTabByStep(currentTabOrder, filePath, direction));
+  }, []);
+
+  const handleToggleSidebar = useCallback(() => {
+    setIsSidebarVisible((currentValue) => !currentValue);
+  }, []);
 
   const handleOpenSettings = useCallback(() => {
     if (!activeRepo) {
@@ -1128,7 +1344,10 @@ export function App() {
       ]);
 
       if (route.kind === 'workspace' && activeFilePath) {
-        await loadTab(activeRepo.rootPath, activeFilePath);
+        const tab = tabsRef.current[activeFilePath];
+        if (!tab?.isDirty) {
+          await loadTab(activeRepo.rootPath, activeFilePath);
+        }
       }
 
       if (route.kind === 'history' && historyFilePath) {
@@ -1177,7 +1396,10 @@ export function App() {
         ]);
 
         if (route.kind === 'workspace' && activeFilePath) {
-          await loadTab(activeRepo.rootPath, activeFilePath);
+          const tab = tabsRef.current[activeFilePath];
+          if (!tab?.isDirty) {
+            await loadTab(activeRepo.rootPath, activeFilePath);
+          }
         }
 
         if (route.kind === 'history' && historyFilePath) {
@@ -1226,7 +1448,10 @@ export function App() {
       ]);
 
       if (route.kind === 'workspace' && activeFilePath) {
-        await loadTab(activeRepo.rootPath, activeFilePath);
+        const tab = tabsRef.current[activeFilePath];
+        if (!tab?.isDirty) {
+          await loadTab(activeRepo.rootPath, activeFilePath);
+        }
       }
 
       if (route.kind === 'history' && historyFilePath) {
@@ -1414,14 +1639,110 @@ export function App() {
 
         return {
           ...currentTabs,
+          [activeFilePath]: markTabMarkdown(currentTab, markdown)
+        };
+      });
+    },
+    [activeFilePath]
+  );
+
+  const handleEditorViewStateChange = useCallback(
+    (viewState: MarkdownEditorViewState) => {
+      if (!activeFilePath) {
+        return;
+      }
+
+      setTabs((currentTabs) => {
+        const currentTab = currentTabs[activeFilePath];
+        if (!currentTab || sameEditorViewState(currentTab.viewState, viewState)) {
+          return currentTabs;
+        }
+
+        return {
+          ...currentTabs,
           [activeFilePath]: {
             ...currentTab,
-            markdown
+            viewState
           }
         };
       });
     },
     [activeFilePath]
+  );
+
+  const saveTabMarkdown = useCallback(
+    async (repoPath: string, filePath: string, markdown: string, refreshAfterSave = true): Promise<boolean> => {
+      setTabs((currentTabs) => {
+        const currentTab = currentTabs[filePath];
+        if (!currentTab) {
+          return currentTabs;
+        }
+
+        return {
+          ...currentTabs,
+          [filePath]: {
+            ...currentTab,
+            isSaving: true,
+            errorMessage: null
+          }
+        };
+      });
+
+      try {
+        const writeResponse = await gitClient.fileWrite(
+          repoPath,
+          filePath,
+          markdown,
+          DEFAULT_AUTO_COMMIT_CONFIG
+        );
+
+        setTabs((currentTabs) => {
+          const currentTab = currentTabs[filePath];
+          if (!currentTab) {
+            return currentTabs;
+          }
+
+          return {
+            ...currentTabs,
+            [filePath]: markTabSaved(
+              {
+                ...currentTab,
+                isLoading: false
+              },
+              markdown
+            )
+          };
+        });
+
+        setLastAction(`Saved ${writeResponse.path} (${writeResponse.bytesWritten} bytes)`);
+
+        if (refreshAfterSave) {
+          await Promise.all([refreshRepoStatus(repoPath), refreshRepoFiles(repoPath)]);
+        }
+
+        return true;
+      } catch (error) {
+        setTabs((currentTabs) => {
+          const currentTab = currentTabs[filePath];
+          if (!currentTab) {
+            return currentTabs;
+          }
+
+          return {
+            ...currentTabs,
+            [filePath]: {
+              ...currentTab,
+              isSaving: false,
+              errorMessage: summarizeError(error)
+            }
+          };
+        });
+
+        setLastAction(`Save failed for ${filePath}: ${summarizeError(error)}`);
+        return false;
+      }
+    },
+    [refreshRepoFiles, refreshRepoStatus]
   );
 
   const handleImageFileInsert = useCallback(
@@ -1483,69 +1804,122 @@ export function App() {
         return;
       }
 
-      const filePath = activeFilePath;
-      setTabs((currentTabs) => {
-        const currentTab = currentTabs[filePath];
-        if (!currentTab) {
-          return currentTabs;
+      await saveTabMarkdown(activeRepo.rootPath, activeFilePath, markdown, true);
+    },
+    [activeFilePath, activeRepo, saveTabMarkdown]
+  );
+
+  const requestDirtyCloseDecision = useCallback((dirtyTabs: string[]): Promise<DirtyCloseDecision> => {
+    setDirtyClosePromptState({
+      isOpen: true,
+      dirtyTabs
+    });
+
+    return new Promise<DirtyCloseDecision>((resolve) => {
+      closeDecisionResolverRef.current = resolve;
+    });
+  }, []);
+
+  const resolveDirtyCloseDecision = useCallback((decision: DirtyCloseDecision) => {
+    setDirtyClosePromptState({
+      isOpen: false,
+      dirtyTabs: []
+    });
+    const resolver = closeDecisionResolverRef.current;
+    closeDecisionResolverRef.current = null;
+    resolver?.(decision);
+  }, []);
+
+  const saveDirtyTabs = useCallback(
+    async (dirtyPaths: string[]): Promise<boolean> => {
+      const repo = activeRepoRef.current;
+      if (!repo) {
+        return false;
+      }
+
+      for (const filePath of dirtyPaths) {
+        const currentTab = tabsRef.current[filePath];
+        if (!currentTab || !currentTab.isDirty) {
+          continue;
         }
 
-        return {
-          ...currentTabs,
-          [filePath]: {
-            ...currentTab,
-            isSaving: true,
-            errorMessage: null
-          }
-        };
-      });
-
-      try {
-        const writeResponse = await gitClient.fileWrite(
-          activeRepo.rootPath,
-          filePath,
-          markdown,
-          DEFAULT_AUTO_COMMIT_CONFIG
-        );
-
-        setTabs((currentTabs) => ({
-          ...currentTabs,
-          [filePath]: {
-            isLoading: false,
-            isSaving: false,
-            markdown,
-            errorMessage: null
-          }
-        }));
-
-        setLastAction(`Saved ${writeResponse.path} (${writeResponse.bytesWritten} bytes)`);
-
-        await Promise.all([
-          refreshRepoStatus(activeRepo.rootPath),
-          refreshRepoFiles(activeRepo.rootPath)
-        ]);
-      } catch (error) {
-        setTabs((currentTabs) => {
-          const currentTab = currentTabs[filePath];
-          if (!currentTab) {
-            return currentTabs;
-          }
-
-          return {
-            ...currentTabs,
-            [filePath]: {
-              ...currentTab,
-              isSaving: false,
-              errorMessage: summarizeError(error)
-            }
-          };
-        });
-
-        setLastAction(`Save failed for ${filePath}: ${summarizeError(error)}`);
+        const saved = await saveTabMarkdown(repo.rootPath, filePath, currentTab.markdown, false);
+        if (!saved) {
+          return false;
+        }
       }
+
+      await Promise.all([refreshRepoStatus(repo.rootPath), refreshRepoFiles(repo.rootPath)]);
+      return true;
     },
-    [activeFilePath, activeRepo, refreshRepoFiles, refreshRepoStatus]
+    [refreshRepoFiles, refreshRepoStatus, saveTabMarkdown]
   );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (getDirtyTabPaths(tabOrderRef.current, tabsRef.current).length === 0) {
+        return;
+      }
+
+      event.preventDefault();
+      event.returnValue = '';
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, []);
+
+  useEffect(() => {
+    let unlistenCloseRequest: (() => void) | null = null;
+
+    const registerCloseRequestListener = async () => {
+      try {
+        const appWindow = getCurrentWindow();
+        unlistenCloseRequest = await appWindow.onCloseRequested(async (event) => {
+          if (bypassNextCloseRequestRef.current) {
+            bypassNextCloseRequestRef.current = false;
+            return;
+          }
+
+          const dirtyPaths = getDirtyTabPaths(tabOrderRef.current, tabsRef.current);
+          if (dirtyPaths.length === 0) {
+            return;
+          }
+
+          event.preventDefault();
+          const decision = await requestDirtyCloseDecision(dirtyPaths);
+          if (decision === 'cancel') {
+            return;
+          }
+
+          if (decision === 'save') {
+            const saved = await saveDirtyTabs(dirtyPaths);
+            if (!saved) {
+              return;
+            }
+          }
+
+          bypassNextCloseRequestRef.current = true;
+          await appWindow.close();
+        });
+      } catch {
+        // Ignore in non-Tauri runtime.
+      }
+    };
+
+    void registerCloseRequestListener();
+
+    return () => {
+      if (unlistenCloseRequest) {
+        unlistenCloseRequest();
+      }
+      closeDecisionResolverRef.current = null;
+    };
+  }, [requestDirtyCloseDecision, saveDirtyTabs]);
 
   if (route.kind === 'welcome') {
     return (
@@ -1851,9 +2225,16 @@ export function App() {
       path,
       isActive: activeFilePath === path,
       isLoading: tab?.isLoading ?? false,
-      hasError: Boolean(tab?.errorMessage)
+      hasError: Boolean(tab?.errorMessage),
+      isDirty: tab?.isDirty ?? false
     };
   });
+  const workspaceContentClassName = [
+    'workspace-content',
+    isCompactWorkspaceLayout && !isSidebarVisible ? 'workspace-content-sidebar-hidden' : ''
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <main className="workspace-layout">
@@ -1863,8 +2244,14 @@ export function App() {
           <p>{activeRepo.rootPath}</p>
           <p>Theme: {activeTheme.name}</p>
           <p>Editor mode: {EDITOR_MODE_LABELS[activeEditorMode]}</p>
+          <p>Dirty tabs: {dirtyTabPaths.length}</p>
         </div>
         <div className="workspace-header-actions">
+          {isCompactWorkspaceLayout ? (
+            <button type="button" className="button-secondary" onClick={handleToggleSidebar}>
+              {isSidebarVisible ? 'Hide files' : 'Show files'}
+            </button>
+          ) : null}
           <div className="commit-controls">
             <input
               type="text"
@@ -1911,14 +2298,16 @@ export function App() {
         </div>
       </header>
 
-      <div className="workspace-content">
-        <SidebarFileTree
-          files={repoFilesState.files}
-          activeFile={activeFilePath}
-          isLoading={repoFilesState.isLoading}
-          errorMessage={repoFilesState.errorMessage}
-          onSelectFile={handleSelectFile}
-        />
+      <div className={workspaceContentClassName}>
+        {isSidebarVisible ? (
+          <SidebarFileTree
+            files={repoFilesState.files}
+            activeFile={activeFilePath}
+            isLoading={repoFilesState.isLoading}
+            errorMessage={repoFilesState.errorMessage}
+            onSelectFile={handleSelectFile}
+          />
+        ) : null}
 
         <section className="workspace-main">
           <BranchSwitcher
@@ -1935,7 +2324,12 @@ export function App() {
             onPush={() => void handlePush()}
             onPull={() => void handlePull()}
           />
-          <TabBar tabs={workspaceTabs} onSelect={handleSelectTab} onClose={handleCloseTab} />
+          <TabBar
+            tabs={workspaceTabs}
+            onSelect={handleSelectTab}
+            onClose={handleCloseTab}
+            onMove={handleMoveTab}
+          />
           <EditorPane
             filePath={activeFilePath}
             markdown={activeTab?.markdown ?? ''}
@@ -1943,7 +2337,9 @@ export function App() {
             isLoading={Boolean(activeFilePath) && (activeTab?.isLoading ?? true)}
             isSaving={activeTab?.isSaving ?? false}
             errorMessage={activeTab?.errorMessage ?? null}
+            viewState={activeTab?.viewState ?? null}
             onMarkdownChange={handleEditorMarkdownChange}
+            onViewStateChange={handleEditorViewStateChange}
             onSave={handleSave}
             onImageFileInsert={handleImageFileInsert}
           />
@@ -1959,6 +2355,37 @@ export function App() {
         activeFileState={describeActiveFileState(repoStatus, activeFilePath)}
         lastAction={lastAction}
       />
+
+      {dirtyClosePromptState.isOpen ? (
+        <section className="dialog-surface" role="dialog" aria-modal="true" aria-label="Unsaved tabs">
+          <h2>Unsaved tabs detected</h2>
+          <p>Select how Hyperdoc should handle unsaved changes before closing.</p>
+          <ul className="dirty-tab-list">
+            {dirtyClosePromptState.dirtyTabs.map((filePath) => (
+              <li key={filePath}>{filePath}</li>
+            ))}
+          </ul>
+          <div className="dialog-actions">
+            <button type="button" onClick={() => resolveDirtyCloseDecision('save')}>
+              Save and close
+            </button>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => resolveDirtyCloseDecision('discard')}
+            >
+              Discard and close
+            </button>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => resolveDirtyCloseDecision('cancel')}
+            >
+              Cancel
+            </button>
+          </div>
+        </section>
+      ) : null}
     </main>
   );
 }

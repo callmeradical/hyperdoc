@@ -51,10 +51,13 @@ export type MarkdownImageFileInsertResult =
     };
 
 export interface MarkdownEditorProps {
+  documentKey?: string;
   markdown: string;
   onSave(markdown: string): void;
   onChange?(markdown: string): void;
+  onViewStateChange?(viewState: MarkdownEditorViewState): void;
   onImageFileInsert?(request: MarkdownImageFileInsertRequest): Promise<MarkdownImageFileInsertResult>;
+  initialViewState?: MarkdownEditorViewState | null;
   saveLabel?: string;
   mode?: MarkdownEditorMode;
 }
@@ -64,6 +67,23 @@ const SAFE_DEFAULT_EDITOR_MODE: MarkdownEditorMode = 'visual';
 interface TextSelectionRange {
   start: number;
   end: number;
+}
+
+export interface MarkdownEditorVisualViewState {
+  selectionStart: number;
+  selectionEnd: number;
+  scrollTop: number;
+}
+
+export interface MarkdownEditorSourceViewState {
+  selectionStart: number;
+  selectionEnd: number;
+  scrollTop: number;
+}
+
+export interface MarkdownEditorViewState {
+  visual: MarkdownEditorVisualViewState;
+  source: MarkdownEditorSourceViewState;
 }
 
 interface EditorRange {
@@ -341,10 +361,13 @@ function collectClipboardFiles(event: ClipboardEvent): File[] {
 }
 
 export function MarkdownEditor({
+  documentKey = 'default',
   markdown,
   onSave,
   onChange,
+  onViewStateChange,
   onImageFileInsert,
+  initialViewState = null,
   saveLabel = 'Save',
   mode = SAFE_DEFAULT_EDITOR_MODE
 }: MarkdownEditorProps) {
@@ -352,12 +375,21 @@ export function MarkdownEditor({
   const lastSyncedMarkdownRef = useRef(markdown);
   const modeRef = useRef<MarkdownEditorMode>(mode);
   const onChangeRef = useRef<typeof onChange>(onChange);
+  const onViewStateChangeRef = useRef<typeof onViewStateChange>(onViewStateChange);
   const onImageFileInsertRef = useRef<typeof onImageFileInsert>(onImageFileInsert);
   const previousModeRef = useRef<MarkdownEditorMode>(mode);
   const sourceSelectionRef = useRef<TextSelectionRange>({ start: 0, end: 0 });
   const sourceSelectionNeedsRestoreRef = useRef(false);
   const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const sourceMarkdownRef = useRef(markdown);
+  const sourceScrollTopRef = useRef(0);
+  const restoringSourceScrollRef = useRef(false);
+  const sourceScrollRestoreTargetRef = useRef<number | null>(null);
+  const visualSelectionRef = useRef<TextSelectionRange>({ start: 1, end: 1 });
+  const visualScrollTopRef = useRef(0);
+  const initializedDocumentKeyRef = useRef<string | null>(null);
+  const lastViewStateRestoreKeyRef = useRef<string | null>(null);
   const lastTableSelectionPosRef = useRef<number | null>(null);
   const editorRef = useRef<Editor | null>(null);
   const emojiAutocompleteRef = useRef<EmojiAutocompleteState | null>(null);
@@ -379,8 +411,80 @@ export function MarkdownEditor({
 
   modeRef.current = mode;
   onChangeRef.current = onChange;
+  onViewStateChangeRef.current = onViewStateChange;
   onImageFileInsertRef.current = onImageFileInsert;
   emojiAutocompleteRef.current = emojiAutocomplete;
+
+  const emitViewState = useCallback(() => {
+    onViewStateChangeRef.current?.({
+      visual: {
+        selectionStart: visualSelectionRef.current.start,
+        selectionEnd: visualSelectionRef.current.end,
+        scrollTop: visualScrollTopRef.current
+      },
+      source: {
+        selectionStart: sourceSelectionRef.current.start,
+        selectionEnd: sourceSelectionRef.current.end,
+        scrollTop: sourceScrollTopRef.current
+      }
+    });
+  }, []);
+
+  const captureVisualViewState = useCallback(
+    (editorInstance: Editor) => {
+      const selection = editorInstance.state.selection;
+      visualSelectionRef.current = {
+        start: selection.from,
+        end: selection.to
+      };
+
+      const scrollContainer = scrollContainerRef.current;
+      if (scrollContainer) {
+        visualScrollTopRef.current = scrollContainer.scrollTop;
+      }
+
+      emitViewState();
+    },
+    [emitViewState]
+  );
+
+  useEffect(() => {
+    if (initializedDocumentKeyRef.current === documentKey) {
+      return;
+    }
+
+    initializedDocumentKeyRef.current = documentKey;
+
+    const nextVisualSelection = initialViewState?.visual;
+    const nextSourceSelection = initialViewState?.source;
+
+    if (nextVisualSelection) {
+      visualSelectionRef.current = {
+        start: nextVisualSelection.selectionStart,
+        end: nextVisualSelection.selectionEnd
+      };
+      visualScrollTopRef.current = Math.max(nextVisualSelection.scrollTop, 0);
+    } else {
+      visualSelectionRef.current = { start: 1, end: 1 };
+      visualScrollTopRef.current = 0;
+    }
+
+    if (nextSourceSelection) {
+      sourceSelectionRef.current = {
+        start: nextSourceSelection.selectionStart,
+        end: nextSourceSelection.selectionEnd
+      };
+      sourceScrollTopRef.current = Math.max(nextSourceSelection.scrollTop, 0);
+      sourceSelectionNeedsRestoreRef.current = true;
+    } else {
+      sourceSelectionRef.current = { start: 0, end: 0 };
+      sourceScrollTopRef.current = 0;
+      sourceSelectionNeedsRestoreRef.current = false;
+    }
+
+    lastViewStateRestoreKeyRef.current = null;
+    emitViewState();
+  }, [documentKey, emitViewState, initialViewState]);
 
   const refreshModeDecorations = useCallback((editorInstance: Editor) => {
     const activeMode = modeRef.current;
@@ -527,6 +631,7 @@ export function MarkdownEditor({
       forceToolbarRefresh();
       refreshModeDecorations(editorInstance);
       syncEmojiAutocomplete(editorInstance);
+      captureVisualViewState(editorInstance);
       if (getSelectedTableRect(editorInstance)) {
         lastTableSelectionPosRef.current = editorInstance.state.selection.from;
       }
@@ -535,6 +640,7 @@ export function MarkdownEditor({
       forceToolbarRefresh();
       refreshModeDecorations(editorInstance);
       syncEmojiAutocomplete(editorInstance);
+      captureVisualViewState(editorInstance);
       if (getSelectedTableRect(editorInstance)) {
         lastTableSelectionPosRef.current = editorInstance.state.selection.from;
       }
@@ -550,6 +656,7 @@ export function MarkdownEditor({
       sourceMarkdownRef.current = nextMarkdown;
       onChangeRef.current?.(nextMarkdown);
       syncEmojiAutocomplete(editorInstance);
+      captureVisualViewState(editorInstance);
     },
     editorProps: {
       handlePaste: (_view, event) => {
@@ -605,6 +712,50 @@ export function MarkdownEditor({
     refreshModeDecorations(editor);
     syncEmojiAutocomplete(editor);
   }, [editor, markdown, refreshModeDecorations, syncEmojiAutocomplete]);
+
+  useEffect(() => {
+    if (!editor || mode === 'source') {
+      return;
+    }
+
+    const restoreKey = documentKey;
+    if (lastViewStateRestoreKeyRef.current === restoreKey) {
+      return;
+    }
+
+    lastViewStateRestoreKeyRef.current = restoreKey;
+    const visualViewState = initialViewState?.visual;
+    if (!visualViewState) {
+      captureVisualViewState(editor);
+      return;
+    }
+
+    const maxPosition = Math.max(editor.state.doc.content.size, 1);
+    const nextStart = clamp(visualViewState.selectionStart, 1, maxPosition);
+    const nextEnd = clamp(visualViewState.selectionEnd, nextStart, maxPosition);
+
+    try {
+      const nextSelection = TextSelection.create(editor.state.doc, nextStart, nextEnd);
+      editor.view.dispatch(editor.state.tr.setSelection(nextSelection));
+      visualSelectionRef.current = {
+        start: nextSelection.from,
+        end: nextSelection.to
+      };
+    } catch {
+      editor.commands.focus();
+    }
+
+    requestAnimationFrame(() => {
+      const scrollContainer = scrollContainerRef.current;
+      if (!scrollContainer) {
+        return;
+      }
+
+      scrollContainer.scrollTop = Math.max(visualViewState.scrollTop, 0);
+      visualScrollTopRef.current = scrollContainer.scrollTop;
+      emitViewState();
+    });
+  }, [captureVisualViewState, documentKey, editor, emitViewState, initialViewState, mode]);
 
   useEffect(() => {
     if (!editor) {
@@ -702,10 +853,36 @@ export function MarkdownEditor({
         return;
       }
 
+      const targetScrollTop = sourceScrollTopRef.current;
+      restoringSourceScrollRef.current = true;
+      sourceScrollRestoreTargetRef.current = targetScrollTop;
       currentTextarea.focus();
       currentTextarea.setSelectionRange(nextStart, nextEnd);
+      requestAnimationFrame(() => {
+        const latestTextarea = sourceTextareaRef.current;
+        if (!latestTextarea) {
+          return;
+        }
+
+        latestTextarea.scrollTop = targetScrollTop;
+        requestAnimationFrame(() => {
+          const currentTextareaState = sourceTextareaRef.current;
+          if (!currentTextareaState) {
+            return;
+          }
+
+          if (Math.abs(currentTextareaState.scrollTop - targetScrollTop) > 1) {
+            currentTextareaState.scrollTop = targetScrollTop;
+          }
+
+          sourceScrollTopRef.current = currentTextareaState.scrollTop;
+          restoringSourceScrollRef.current = false;
+          sourceScrollRestoreTargetRef.current = null;
+          emitViewState();
+        });
+      });
     });
-  }, [mode, sourceMarkdown]);
+  }, [emitViewState, mode, sourceMarkdown]);
 
   const executeCommand = useCallback(
     (commandId: EditorCommandId) => {
@@ -836,6 +1013,27 @@ export function MarkdownEditor({
   }, [warningMessage]);
 
   useEffect(() => {
+    if (mode === 'source') {
+      return;
+    }
+
+    const scrollContainer = scrollContainerRef.current;
+    if (!scrollContainer) {
+      return;
+    }
+
+    const handleScroll = () => {
+      visualScrollTopRef.current = scrollContainer.scrollTop;
+      emitViewState();
+    };
+
+    scrollContainer.addEventListener('scroll', handleScroll);
+    return () => {
+      scrollContainer.removeEventListener('scroll', handleScroll);
+    };
+  }, [documentKey, emitViewState, mode]);
+
+  useEffect(() => {
     if (mode !== 'source') {
       return;
     }
@@ -925,7 +1123,8 @@ export function MarkdownEditor({
     lastSyncedMarkdownRef.current = nextMarkdown;
     setSourceMarkdown(nextMarkdown);
     onChangeRef.current?.(nextMarkdown);
-  }, []);
+    emitViewState();
+  }, [emitViewState]);
 
   const handleSourceSelectionUpdate = useCallback((event: SyntheticEvent<HTMLTextAreaElement>) => {
     const target = event.currentTarget;
@@ -933,7 +1132,20 @@ export function MarkdownEditor({
       start: target.selectionStart,
       end: target.selectionEnd
     };
-  }, []);
+    emitViewState();
+  }, [emitViewState]);
+
+  const handleSourceScroll = useCallback((event: SyntheticEvent<HTMLTextAreaElement>) => {
+    if (restoringSourceScrollRef.current) {
+      const restoreTarget = sourceScrollRestoreTargetRef.current;
+      if (restoreTarget !== null) {
+        event.currentTarget.scrollTop = restoreTarget;
+      }
+    }
+
+    sourceScrollTopRef.current = event.currentTarget.scrollTop;
+    emitViewState();
+  }, [emitViewState]);
 
   const handleSourceKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
@@ -966,6 +1178,7 @@ export function MarkdownEditor({
           value={sourceMarkdown}
           onChange={handleSourceChange}
           onSelect={handleSourceSelectionUpdate}
+          onScroll={handleSourceScroll}
           onKeyDown={handleSourceKeyDown}
           spellCheck={false}
           aria-label="Markdown source editor"
@@ -1104,7 +1317,7 @@ export function MarkdownEditor({
         </p>
       ) : null}
 
-      <div className="hyperdoc-editor-scroll-container">
+      <div ref={scrollContainerRef} className="hyperdoc-editor-scroll-container">
         <EditorContent editor={editor} />
       </div>
     </section>

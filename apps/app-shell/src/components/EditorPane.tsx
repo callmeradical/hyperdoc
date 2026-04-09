@@ -2,7 +2,8 @@ import {
   MarkdownEditor,
   type MarkdownEditorMode,
   type MarkdownImageFileInsertRequest,
-  type MarkdownImageFileInsertResult
+  type MarkdownImageFileInsertResult,
+  type MarkdownEditorViewState
 } from '@hyperdoc/editor';
 
 export interface EditorPaneProps {
@@ -12,7 +13,9 @@ export interface EditorPaneProps {
   isLoading: boolean;
   isSaving: boolean;
   errorMessage: string | null;
+  viewState: MarkdownEditorViewState | null;
   onMarkdownChange(markdown: string): void;
+  onViewStateChange(viewState: MarkdownEditorViewState): void;
   onSave(markdown: string): void;
   onImageFileInsert(
     request: MarkdownImageFileInsertRequest
@@ -26,7 +29,9 @@ export function EditorPane({
   isLoading,
   isSaving,
   errorMessage,
+  viewState,
   onMarkdownChange,
+  onViewStateChange,
   onSave,
   onImageFileInsert
 }: EditorPaneProps) {
@@ -58,10 +63,13 @@ export function EditorPane({
       </header>
 
       <MarkdownEditor
+        documentKey={filePath}
         markdown={markdown}
         mode={mode}
         saveLabel={isSaving ? 'Saving...' : 'Save'}
+        initialViewState={viewState}
         onChange={onMarkdownChange}
+        onViewStateChange={onViewStateChange}
         onSave={onSave}
         onImageFileInsert={onImageFileInsert}
       />

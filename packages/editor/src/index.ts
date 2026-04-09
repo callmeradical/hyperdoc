@@ -6,6 +6,9 @@ export { MarkdownEditor } from './MarkdownEditor';
 export type {
   MarkdownEditorMode,
   MarkdownEditorProps,
+  MarkdownEditorViewState,
+  MarkdownEditorVisualViewState,
+  MarkdownEditorSourceViewState,
   MarkdownImageFileInsertRequest,
   MarkdownImageFileInsertResult,
   MarkdownImageInsertionSource
