@@ -3,6 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "dependencies": {
+    "@hocuspocus/provider": "^2.15.2",
+    "yjs": "^13.6.20"
+  },
   "main": "src/index.ts",
   "types": "src/index.ts"
 }

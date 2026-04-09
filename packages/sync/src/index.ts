@@ -5,3 +5,18 @@ export function resolveCollabEndpoint(value: string): string {
   }
   return url.toString();
 }
+
+export {
+  CollaborationRuntime,
+  OfflineCollaborationQueue,
+  createCollaborationRuntime,
+  resolveCollaborationConnectionState
+} from './collaborationRuntime';
+export type {
+  CollaborationConnectionSnapshot,
+  CollaborationConnectionState,
+  CollaborationParticipant,
+  CollaborationRuntimeOptions,
+  CollaborationRuntimeSnapshot,
+  ProviderConnectionStatus
+} from './collaborationRuntime';

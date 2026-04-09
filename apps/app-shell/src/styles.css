@@ -223,6 +223,104 @@ p {
   grid-template-columns: minmax(0, 1fr);
 }
 
+.collab-shell {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
+  gap: 0.8rem;
+}
+
+.collab-presence-panel {
+  border: 1px solid var(--line-200);
+  border-radius: 1rem;
+  background: var(--surface-panel);
+  padding: 0.9rem;
+  display: grid;
+  gap: 0.6rem;
+  align-content: start;
+  min-height: 0;
+  overflow: auto;
+}
+
+.collab-editor-panel {
+  border: 1px solid var(--line-200);
+  border-radius: 1rem;
+  background: var(--surface-panel);
+  min-height: 0;
+  overflow: auto;
+  padding: 0.85rem;
+}
+
+.collab-participant-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.collab-participant-item {
+  border: 1px solid var(--line-200);
+  border-radius: 0.65rem;
+  background: var(--surface-panel-strong);
+  padding: 0.4rem 0.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.collab-participant-swatch {
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.collab-save-targets {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.collab-save-targets label {
+  font-size: 0.82rem;
+  color: var(--ink-700);
+  font-weight: 600;
+}
+
+.collab-state-pill {
+  border-radius: 999px;
+  border: 1px solid var(--line-300);
+  background: var(--surface-panel-strong);
+  color: var(--ink-700);
+  padding: 0.3rem 0.65rem;
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.collab-state-connected {
+  border-color: #83d0c1;
+  background: #e9faf4;
+  color: #146355;
+}
+
+.collab-state-connecting {
+  border-color: #c9d8e4;
+  background: #f3f8fc;
+  color: #365167;
+}
+
+.collab-state-reconnecting {
+  border-color: #efd8a2;
+  background: #fff8e6;
+  color: #816112;
+}
+
+.collab-state-offline {
+  border-color: #eab7c1;
+  background: #fff2f5;
+  color: #962439;
+}
+
 .sidebar-file-tree,
 .workspace-main {
   border: 1px solid var(--line-200);
@@ -551,6 +649,30 @@ p {
   background: var(--editor-bg);
   color: var(--ink-900);
   outline: none;
+}
+
+.collaboration-cursor__caret {
+  border-left: 2px solid var(--collaboration-cursor-color, #0f7a68);
+  border-right: none;
+  margin-left: -1px;
+  margin-right: -1px;
+  pointer-events: none;
+  position: relative;
+}
+
+.collaboration-cursor__label {
+  position: absolute;
+  top: -1.35rem;
+  left: -1px;
+  border-radius: 0.4rem;
+  background: var(--collaboration-cursor-color, #0f7a68);
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 650;
+  line-height: 1;
+  padding: 0.2rem 0.35rem;
+  white-space: nowrap;
+  user-select: none;
 }
 
 .hyperdoc-editor-content::selection,
@@ -944,6 +1066,10 @@ p {
   }
 
   .history-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .collab-shell {
     grid-template-columns: minmax(0, 1fr);
   }
 }

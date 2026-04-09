@@ -420,7 +420,7 @@
     {
       "id": "US-013",
       "title": "Implement multi-tab editing and repository file tree",
-      "status": "in_progress",
+      "status": "done",
       "dependsOn": [
         "US-004",
         "US-012"
@@ -434,13 +434,13 @@
         "Negative case: attempting to close app with dirty tabs prompts save/discard/cancel and prevents silent data loss."
       ],
       "startedAt": "2026-04-09T21:40:06.325460+00:00",
-      "completedAt": null,
-      "updatedAt": "2026-04-09T21:40:06.325626+00:00"
+      "completedAt": "2026-04-09T21:59:37.974535+00:00",
+      "updatedAt": "2026-04-09T21:59:37.974197+00:00"
     },
     {
       "id": "US-014",
       "title": "Add real-time collaboration with presence and offline merge",
-      "status": "open",
+      "status": "in_progress",
       "dependsOn": [
         "US-002",
         "US-003",
@@ -453,7 +453,10 @@
         "Queue local CRDT operations while offline and merge on reconnect before serialization to markdown and git commit.",
         "Example case: two clients edit same paragraph concurrently and both see merged result plus presence updates in session.",
         "Negative case: network drop during editing does not crash editor; reconnect merges queued operations without dropping local changes."
-      ]
+      ],
+      "startedAt": "2026-04-09T21:59:40.057335+00:00",
+      "completedAt": null,
+      "updatedAt": "2026-04-09T21:59:40.057505+00:00"
     },
     {
       "id": "US-015",

@@ -9,7 +9,7 @@ import {
   useRef,
   useState
 } from 'react';
-import type { Editor } from '@tiptap/core';
+import type { AnyExtension, Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import { CellSelection, moveTableColumn, selectedRect } from '@tiptap/pm/tables';
 import { EditorContent, useEditor } from '@tiptap/react';
@@ -53,6 +53,7 @@ export type MarkdownImageFileInsertResult =
 export interface MarkdownEditorProps {
   documentKey?: string;
   markdown: string;
+  extensions?: AnyExtension[];
   onSave(markdown: string): void;
   onChange?(markdown: string): void;
   onViewStateChange?(viewState: MarkdownEditorViewState): void;
@@ -363,6 +364,7 @@ function collectClipboardFiles(event: ClipboardEvent): File[] {
 export function MarkdownEditor({
   documentKey = 'default',
   markdown,
+  extensions = coreMarkdownExtensions,
   onSave,
   onChange,
   onViewStateChange,
@@ -625,7 +627,7 @@ export function MarkdownEditor({
   const pickerSuggestions = useMemo(() => searchEmojiShortcodes(emojiPickerQuery, 24), [emojiPickerQuery]);
 
   const editor = useEditor({
-    extensions: coreMarkdownExtensions,
+    extensions,
     content: currentMarkdownRef.current.content,
     onSelectionUpdate: ({ editor: editorInstance }) => {
       forceToolbarRefresh();

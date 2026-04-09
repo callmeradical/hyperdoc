@@ -1,6 +1,7 @@
 # Activity Log
 
 ## Run Summary
+- 2026-04-09 17:59:37 | run=20260409-142043-1362 | iter=13 | mode=build | story=US-013 | duration=1171s | status=success
 - 2026-04-09 17:40:04 | run=20260409-142043-1362 | iter=12 | mode=build | story=US-012 | duration=939s | status=success
 - 2026-04-09 17:24:22 | run=20260409-142043-1362 | iter=11 | mode=build | story=US-011 | duration=1752s | status=success
 - 2026-04-09 16:55:08 | run=20260409-142043-1362 | iter=10 | mode=build | story=US-010 | duration=922s | status=success
@@ -96,3 +97,9 @@
 [2026-04-09 17:48:16] US-013 major code changes: implemented lazy sidebar tree, enhanced tab model (dirty/reorder/reopen), editor view-state persistence hooks, and close-request dirty-tab prompt wiring.
 [2026-04-09 17:57:58] US-013 verification complete: all global quality gates passed, dev workflow validated, and browser checks passed for tree icons/lazy expansion, multi-tab behavior, reorder, dirty indicator, reopen restore, and cursor+scroll preservation.
 [2026-04-09 17:59:02] US-013 progress log updated with commit/test/browser verification details.
+[2026-04-09 17:59:37] ITERATION 13 end (duration=1171s)
+[2026-04-09 17:59:40] ITERATION 14 start (mode=build story=US-014)
+[2026-04-09 17:59:54] Start US-014 iteration 14: reading guardrails, errors, PRD, and auditing existing collab implementation.
+[2026-04-09 18:02:39] Implementing US-014 collaboration runtime in packages/sync and app-shell /collab route wiring.
+[2026-04-09 18:14:19] Completed US-014 implementation: collab runtime, /collab route, presence UI states, offline queue handling, and collaboration editor extensions.
+[2026-04-09 18:14:22] Completed US-014 verification: lint, typecheck, unit/integration/e2e list, cargo test, clippy, build, build:desktop, installer smoke, dev startup check, and browser validation with connected/reconnecting/offline scenarios.

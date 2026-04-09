@@ -9,6 +9,8 @@
     "@hyperdoc/sync": "file:../../packages/sync",
     "@hyperdoc/themes": "file:../../packages/themes",
     "@tauri-apps/api": "^2.8.0",
+    "@tiptap/extension-collaboration": "^2.26.3",
+    "@tiptap/extension-collaboration-cursor": "^2.26.3",
     "@tiptap/pm": "^2.26.3",
     "@tiptap/react": "^2.26.3",
     "react": "^18.3.1",

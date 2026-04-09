@@ -16,6 +16,7 @@ import { EditorPane } from './components/EditorPane';
 import { BranchSwitcher } from './components/BranchSwitcher';
 import { CommitList } from './components/CommitList';
 import { DiffViewer } from './components/DiffViewer';
+import { CollaborationSession } from './components/CollaborationSession';
 import { SidebarFileTree } from './components/SidebarFileTree';
 import { StatusBar } from './components/StatusBar';
 import { TabBar } from './components/TabBar';
@@ -60,6 +61,10 @@ type Route =
       kind: 'history';
       repoId: string;
       filePath: string;
+    }
+  | {
+      kind: 'collab';
+      roomId: string;
     };
 
 interface RepoRegistryEntry {
@@ -119,6 +124,15 @@ const DEFAULT_AUTO_COMMIT_CONFIG = {
   messageTemplate: 'Auto-save {{file_path}} at {{timestamp}}'
 };
 
+function readCollabEndpoint(): string {
+  const endpoint = (globalThis as { __HYPERDOC_COLLAB_URL__?: unknown }).__HYPERDOC_COLLAB_URL__;
+  if (typeof endpoint === 'string') {
+    return endpoint.trim();
+  }
+
+  return '';
+}
+
 function initialPathname(): string {
   if (typeof window === 'undefined') {
     return '/welcome';
@@ -154,6 +168,14 @@ function encodeFilePath(filePath: string): string {
 function parseRoute(pathname: string): Route {
   if (pathname === '/welcome' || pathname === '/') {
     return { kind: 'welcome' };
+  }
+
+  const collabMatch = pathname.match(/^\/collab\/([^/]+)$/);
+  if (collabMatch) {
+    return {
+      kind: 'collab',
+      roomId: decodeRouteSegment(collabMatch[1])
+    };
   }
 
   const settingsMatch = pathname.match(/^\/repo\/([^/]+)\/settings$/);
@@ -202,6 +224,10 @@ function buildSettingsPath(repoId: string): string {
 
 function buildHistoryPath(repoId: string, filePath: string): string {
   return `/repo/${encodeURIComponent(repoId)}/history/${encodeFilePath(filePath)}`;
+}
+
+function buildCollabPath(roomId: string): string {
+  return `/collab/${encodeURIComponent(roomId)}`;
 }
 
 function normalizeInputPath(value: string): string {
@@ -492,6 +518,7 @@ export function App() {
   const [cloneRemoteUrl, setCloneRemoteUrl] = useState('https://example.com/hyperdoc.git');
   const [cloneDestinationPath, setCloneDestinationPath] = useState('/demo/cloned-hyperdoc');
   const [managedPath, setManagedPath] = useState('/demo/managed-hyperdoc');
+  const [collabRoomId, setCollabRoomId] = useState('shared-room');
   const [welcomeBusyAction, setWelcomeBusyAction] = useState<string | null>(null);
   const [welcomeErrorMessage, setWelcomeErrorMessage] = useState<string | null>(null);
   const [initPrompt, setInitPrompt] = useState<InitPrompt | null>(null);
@@ -547,6 +574,7 @@ export function App() {
   const dirtyTabPaths = useMemo(() => getDirtyTabPaths(tabOrder, tabs), [tabOrder, tabs]);
 
   const systemThemeKey = useMemo(() => getDefaultThemeKey(prefersDarkMode), [prefersDarkMode]);
+  const collabEndpoint = useMemo(() => readCollabEndpoint(), []);
   const activeRepoThemeOverride = activeRepo ? repoThemeOverrides[activeRepo.id] ?? null : null;
   const activeRepoEditorModeRaw = activeRepo ? repoEditorModeOverrides[activeRepo.id] : undefined;
   const activeEditorModePreference = useMemo(
@@ -1154,6 +1182,22 @@ export function App() {
     [managedPath, openWorkspaceRepo, seedRepoFiles]
   );
 
+  const handleOpenCollabSession = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      setWelcomeErrorMessage(null);
+
+      const normalizedRoomId = collabRoomId.trim();
+      if (!normalizedRoomId) {
+        setWelcomeErrorMessage('Provide a collaboration room id before joining.');
+        return;
+      }
+
+      navigate(buildCollabPath(normalizedRoomId));
+    },
+    [collabRoomId, navigate]
+  );
+
   const syncTabViewStateFromDom = useCallback((filePath: string | null) => {
     if (!filePath || typeof document === 'undefined') {
       return;
@@ -1297,6 +1341,15 @@ export function App() {
     }
 
     navigate(buildHistoryPath(activeRepo.id, activeFilePath));
+  }, [activeFilePath, activeRepo, navigate]);
+
+  const handleOpenCollabFromWorkspace = useCallback(() => {
+    if (!activeRepo) {
+      return;
+    }
+
+    const roomId = activeFilePath ? `${activeRepo.id}:${activeFilePath}` : `${activeRepo.id}:workspace`;
+    navigate(buildCollabPath(roomId));
   }, [activeFilePath, activeRepo, navigate]);
 
   const handleHistoryCommitSelection = useCallback((commitHash: string) => {
@@ -1985,6 +2038,22 @@ export function App() {
               {welcomeBusyAction === 'managed' ? 'Creating...' : 'Create repository'}
             </button>
           </form>
+
+          <form className="welcome-card" onSubmit={handleOpenCollabSession}>
+            <h2>Join Collaboration Room</h2>
+            <p>Open a shared live editing session at route <code>/collab/:roomId</code>.</p>
+            <label htmlFor="collab-room-id">Room id</label>
+            <input
+              id="collab-room-id"
+              type="text"
+              value={collabRoomId}
+              onChange={(event) => setCollabRoomId(event.target.value)}
+              placeholder="shared-room"
+            />
+            <button type="submit" className="button-secondary">
+              Open collaboration
+            </button>
+          </form>
         </section>
 
         {welcomeErrorMessage ? <p className="panel-state panel-state-error">{welcomeErrorMessage}</p> : null}
@@ -2012,6 +2081,31 @@ export function App() {
           </section>
         ) : null}
       </main>
+    );
+  }
+
+  if (route.kind === 'collab') {
+    if (!collabEndpoint) {
+      return (
+        <main className="welcome-layout">
+          <h1>Collaboration endpoint missing</h1>
+          <p className="panel-state panel-state-error">
+            Missing <code>HYPERDOC_COLLAB_URL</code>. Start dev with{' '}
+            <code>HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev</code>.
+          </p>
+          <button type="button" className="button-secondary" onClick={() => navigate('/welcome', true)}>
+            Return to welcome
+          </button>
+        </main>
+      );
+    }
+
+    return (
+      <CollaborationSession
+        roomId={route.roomId}
+        collabEndpoint={collabEndpoint}
+        onBackToWelcome={() => navigate('/welcome', true)}
+      />
     );
   }
 
@@ -2288,6 +2382,9 @@ export function App() {
             disabled={!activeFilePath}
           >
             File history
+          </button>
+          <button type="button" className="button-secondary" onClick={handleOpenCollabFromWorkspace}>
+            Collaborate
           </button>
           <button type="button" className="button-secondary" onClick={handleOpenSettings}>
             Theme settings
