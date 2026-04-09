@@ -213,3 +213,54 @@ Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-4.md
   - Useful context
   - Browser fallback in the git client keeps app-shell workflows testable in `npm run dev` even when Tauri IPC is unavailable.
 ---
+## [2026-04-09 15:20:59 EDT] - US-005: Add toolbar and keyboard shortcut command system
+Thread: 
+Run: 20260409-142043-1362 (iteration 5)
+Run log: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-5.log
+Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-5.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 1ee1748 feat(editor): add toolbar shortcut command system
+- Post-commit status: .ralph/runs/run-20260409-142043-1362-iter-5.log
+- Verification:
+  - Command: npm run lint -> PASS
+  - Command: npm run typecheck -> PASS
+  - Command: npm run test:unit -> PASS
+  - Command: npm run test:integration -> PASS
+  - Command: npm run test:e2e -> PASS
+  - Command: cargo test -> PASS
+  - Command: cargo clippy -- -D warnings -> PASS
+  - Command: npm run build -> PASS
+  - Command: npm run build:desktop -> PASS
+  - Command: npm run test:installers -> PASS
+  - Command: timeout 20s env HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev -> PASS (startup verified, timed out intentionally)
+  - Command: dev-browser workflow against http://localhost:5173 (toolbar + shortcuts + restricted warning) -> PASS
+- Files changed:
+  - .agents/tasks/prd-hyperdoc-editor.json
+  - .ralph/.tmp/prompt-20260409-142043-1362-5.md
+  - .ralph/.tmp/story-20260409-142043-1362-5.json
+  - .ralph/.tmp/story-20260409-142043-1362-5.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260409-142043-1362-iter-4.log
+  - .ralph/runs/run-20260409-142043-1362-iter-4.md
+  - .ralph/runs/run-20260409-142043-1362-iter-5.log
+  - apps/app-shell/src/styles.css
+  - packages/editor/src/MarkdownEditor.tsx
+  - packages/editor/src/commands.ts
+  - packages/editor/src/commands.unit.test.ts
+  - packages/editor/src/index.ts
+- What was implemented
+  - Added an editor command registry and shortcut dispatcher covering bold, italic, code, H1/H2, link, bullet list, ordered list, undo, redo, and save for macOS/Windows conventions.
+  - Wired `MarkdownEditor` toolbar and keyboard handling to the same command execution pathway and surfaced active selection state via toolbar button `aria-pressed`.
+  - Added restricted OS-level shortcut handling (`Meta+Q`, `Meta+W`, `Alt+F4`) with a non-blocking warning message.
+  - Added unit tests validating shortcut coverage, bold formatting markdown mutation, shared dispatch behavior, save shortcut execution, and restricted shortcut ignore behavior.
+  - Performed browser verification with `dev-browser` and captured screenshot: `/Users/lars/.agents/skills/skills/dev-browser/tmp/us005-toolbar-shortcuts.png`.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Web preview mode uses mock git storage; `/demo/hyperdoc` is the reliable browser automation repo path for workspace verification.
+  - Gotchas encountered
+  - `npm run dev` may choose port `5174` when another dev server is active; browser scripts should read current Vite URL.
+  - Useful context
+  - Progress updates after commit can dirty run logs immediately; include a follow-up commit to keep the working tree clean.
+---
