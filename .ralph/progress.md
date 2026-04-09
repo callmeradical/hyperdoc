@@ -119,3 +119,46 @@ Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-2.md
   - Useful context
   - TipTap + Turndown conversion works for US-002 essentials, but language-tagged fenced code blocks are normalized to unlabeled fences with current extension stack.
 ---
+## [2026-04-09 14:53 EDT] - US-003: Deliver Rust git command layer and debounced auto-commit
+Thread: 
+Run: 20260409-142043-1362 (iteration 3)
+Run log: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-3.log
+Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-3.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 79c99a1 feat(git-layer): add debounced native git commands
+- Post-commit status: .ralph/runs/run-20260409-142043-1362-iter-3.log modified after commit capture
+- Verification:
+  - Command: npm run lint -> PASS
+  - Command: npm run typecheck -> PASS
+  - Command: npm run test:unit -> PASS
+  - Command: npm run test:integration -> PASS
+  - Command: npm run test:e2e -> PASS
+  - Command: cargo test -> PASS
+  - Command: cargo clippy -- -D warnings -> PASS
+  - Command: npm run build -> PASS
+  - Command: npm run build:desktop -> PASS
+  - Command: npm run test:installers -> PASS
+  - Command: HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev -- --host 127.0.0.1 --port 4173 -> PASS (Vite started cleanly)
+  - Command: cargo test -p hyperdoc-desktop -> PASS
+- Files changed:
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/git_layer.rs
+  - apps/desktop/src-tauri/tests/git_layer_int.rs
+  - Cargo.lock
+  - .ralph/activity.log
+  - .ralph/progress.md
+- What was implemented
+  - Added git2-backed Tauri command surface for repository init/open, file read/write, status, commit, and log responses.
+  - Implemented debounced auto-commit scheduling on file-save writes with configurable debounce interval and commit message template tokens (`{{file_path}}`, `{{timestamp}}`).
+  - Added auto-commit safety blockers with explicit remediation messaging for detached HEAD state, conflicted index state, and merge conflict markers in saved content.
+  - Added Rust integration tests against temporary repositories for init/status/commit/log flows, debounced single-commit save behavior, and blocked auto-commit negative cases.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Keeping backend logic in a reusable Rust service module makes Tauri command wrappers thin and straightforward to integration test.
+  - Gotchas encountered
+  - Rust 2021 in this repo does not support `if let`-chains used by newer editions; use nested `if let` instead.
+  - Useful context
+  - Git paths resolved via `Repository::discover` can normalize to `/private/...` on macOS temp dirs, so tests should compare canonicalized paths.
+---
