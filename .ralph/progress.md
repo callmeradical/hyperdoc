@@ -363,3 +363,52 @@ Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-7.md
   - Useful context
   - Browser automation against the Vite dev app can validate persisted localStorage settings behavior and capture regression screenshots for run artifacts.
 ---
+## [2026-04-09 15:57:50 EDT] - US-008: Create plugin registry and extension lifecycle APIs
+Thread: 
+Run: 20260409-142043-1362 (iteration 8)
+Run log: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-8.log
+Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-8.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: f8936f0 feat(plugin-host): add lifecycle registry APIs
+- Post-commit status: `.ralph/runs/run-20260409-142043-1362-iter-8.log` modified after commit due ongoing run logging
+- Verification:
+  - Command: `npm run lint` -> PASS
+  - Command: `npm run typecheck` -> PASS
+  - Command: `npm run test:unit` -> PASS
+  - Command: `npm run test:integration` -> PASS
+  - Command: `npm run test:e2e` -> PASS
+  - Command: `cargo test` -> PASS
+  - Command: `cargo clippy -- -D warnings` -> PASS
+  - Command: `npm run build` -> PASS
+  - Command: `npm run build:desktop` -> PASS
+  - Command: `npm run test:installers` -> PASS
+  - Command: `HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 timeout 20s npm run dev` -> PASS (startup confirmed; timeout used to stop dev server)
+- Files changed:
+  - .ralph/.tmp/prompt-20260409-142043-1362-8.md
+  - .ralph/.tmp/story-20260409-142043-1362-8.json
+  - .ralph/.tmp/story-20260409-142043-1362-8.md
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260409-142043-1362-iter-7.log
+  - .ralph/runs/run-20260409-142043-1362-iter-7.md
+  - .ralph/runs/run-20260409-142043-1362-iter-8.log
+  - packages/plugin-host/README.md
+  - packages/plugin-host/src/index.ts
+  - packages/plugin-host/src/plugin-host.int.test.ts
+- What was implemented
+  - Expanded `HyperdocPlugin` contract to include editor extension points (`extensions`, `commands`) and lifecycle hooks (`onActivate`, `onDeactivate`).
+  - Added registry/lifecycle APIs: `register`, `list`, `get`, `activate`, `deactivate`, and `listActive` with deterministic ordering.
+  - Added typed `PluginHostError` codes for metadata validation, duplicate registration, lifecycle misuse, and deactivation failures.
+  - Enforced required metadata validation (`name`, `version`) before registration to prevent partial writes.
+  - Added lifecycle integration coverage for duplicate registration, activation order, deactivation rollback, API flow, and TipTap mark+command example plugin activation.
+  - Documented plugin boundary policy explicitly: editor extensions/commands are allowed; app shell changes are disallowed.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Plugin lifecycle behavior is easiest to reason about when active order is explicit and tested via `listActive`.
+  - Typed host errors significantly improve test precision and future plugin debugging.
+  - Gotchas encountered
+  - Run logs can continue changing after commit while the agent is still executing commands; a final log/progress commit is needed for a clean tree.
+  - Useful context
+  - `npm run dev` requires `HYPERDOC_COLLAB_URL`; using `timeout` provides a deterministic startup smoke check in automation.
+---
