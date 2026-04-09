@@ -38,4 +38,17 @@ describe('plugin-code-block node view', () => {
 
     editor.destroy();
   });
+
+  it('marks code block surfaces as spellcheck-disabled', () => {
+    const editor = createCodeEditor('<pre><code class="language-ts">const misspelledd = 1;</code></pre>');
+
+    const codeBlockContainer = editor.view.dom.querySelector('.hyperdoc-code-block-node');
+    const fallbackCode = editor.view.dom.querySelector('.hyperdoc-code-block-fallback-code');
+
+    expect(codeBlockContainer?.getAttribute('data-hyperdoc-spellcheck-skip')).toBe('true');
+    expect(codeBlockContainer instanceof HTMLElement ? codeBlockContainer.spellcheck : null).toBe(false);
+    expect(fallbackCode instanceof HTMLElement ? fallbackCode.spellcheck : null).toBe(false);
+
+    editor.destroy();
+  });
 });

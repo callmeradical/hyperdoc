@@ -1,8 +1,23 @@
+pub mod export_layer;
 pub mod git_layer;
+
+use serde::Serialize;
+use tauri::menu::{MenuBuilder, SubmenuBuilder};
+use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 #[derive(Default)]
 struct AppState {
     auto_commit_manager: git_layer::AutoCommitManager,
+}
+
+const MENU_NEW_WINDOW_ID: &str = "hyperdoc.menu.new-window";
+const MENU_EXPORT_HTML_ID: &str = "hyperdoc.menu.export-html";
+const MENU_EXPORT_PDF_ID: &str = "hyperdoc.menu.export-pdf";
+const MENU_CHECK_UPDATES_ID: &str = "hyperdoc.menu.check-updates";
+
+#[derive(Debug, Clone, Serialize)]
+struct MenuActionPayload {
+    action: String,
 }
 
 #[tauri::command]
@@ -141,8 +156,128 @@ fn repo_file_diff(
     git_layer::repo_file_diff(&repo_path, &file_path, &commit_hash)
 }
 
+#[tauri::command]
+fn export_document(
+    markdown: String,
+    file_path_hint: String,
+    format: String,
+) -> Result<export_layer::ExportDocumentResponse, String> {
+    let resolved_format = export_layer::ExportFormat::try_from(format.as_str())?;
+    export_layer::export_document(&markdown, &file_path_hint, resolved_format)
+}
+
+#[tauri::command]
+fn check_for_updates() -> String {
+    "Auto-update integration point is configured. Set updater endpoints + signing keys in release CI to enable update checks."
+        .to_string()
+}
+
+fn build_app_menu<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> tauri::Result<tauri::menu::Menu<R>> {
+    let file_menu = SubmenuBuilder::new(app, "File")
+        .text(MENU_NEW_WINDOW_ID, "New Window")
+        .separator()
+        .text(MENU_EXPORT_HTML_ID, "Export HTML…")
+        .text(MENU_EXPORT_PDF_ID, "Export PDF…")
+        .separator()
+        .close_window()
+        .quit()
+        .build()?;
+
+    let edit_menu = SubmenuBuilder::new(app, "Edit")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .build()?;
+
+    let window_menu = SubmenuBuilder::new(app, "Window")
+        .minimize()
+        .maximize()
+        .fullscreen()
+        .build()?;
+
+    let help_menu = SubmenuBuilder::new(app, "Help")
+        .text(MENU_CHECK_UPDATES_ID, "Check for Updates…")
+        .about(None::<tauri::menu::AboutMetadata<'_>>)
+        .build()?;
+
+    MenuBuilder::new(app)
+        .item(&file_menu)
+        .item(&edit_menu)
+        .item(&window_menu)
+        .item(&help_menu)
+        .build()
+}
+
+fn create_additional_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
+    let mut next_index = 1usize;
+    let next_label = loop {
+        let label = format!("workspace-{next_index}");
+        if app.get_webview_window(&label).is_none() {
+            break label;
+        }
+        next_index += 1;
+    };
+
+    WebviewWindowBuilder::new(app, next_label, WebviewUrl::default())
+        .title("Hyperdoc")
+        .inner_size(1280.0, 800.0)
+        .resizable(true)
+        .build()
+        .map_err(|error| format!("Unable to create new workspace window: {error}"))?;
+
+    Ok(())
+}
+
+fn handle_menu_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: tauri::menu::MenuEvent) {
+    let menu_id = event.id().0.as_str();
+    match menu_id {
+        MENU_NEW_WINDOW_ID => {
+            if let Err(error) = create_additional_window(app) {
+                eprintln!("{error}");
+            }
+        }
+        MENU_EXPORT_HTML_ID => {
+            let payload = MenuActionPayload {
+                action: "export-html".to_string(),
+            };
+            if let Err(error) = app.emit("hyperdoc://menu", payload) {
+                eprintln!("Unable to emit export HTML menu event: {error}");
+            }
+        }
+        MENU_EXPORT_PDF_ID => {
+            let payload = MenuActionPayload {
+                action: "export-pdf".to_string(),
+            };
+            if let Err(error) = app.emit("hyperdoc://menu", payload) {
+                eprintln!("Unable to emit export PDF menu event: {error}");
+            }
+        }
+        MENU_CHECK_UPDATES_ID => {
+            let payload = MenuActionPayload {
+                action: "check-updates".to_string(),
+            };
+            if let Err(error) = app.emit("hyperdoc://menu", payload) {
+                eprintln!("Unable to emit check updates menu event: {error}");
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            let app_menu = build_app_menu(app.handle())?;
+            app.set_menu(app_menu)?;
+            Ok(())
+        })
+        .on_menu_event(handle_menu_event)
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             healthcheck,
@@ -162,7 +297,9 @@ pub fn run() {
             repo_branch_switch,
             repo_log,
             repo_file_log,
-            repo_file_diff
+            repo_file_diff,
+            export_document,
+            check_for_updates
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Hyperdoc Tauri application");

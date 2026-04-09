@@ -688,7 +688,10 @@ export function MarkdownEditor({
       },
       attributes: {
         class: 'hyperdoc-editor-content',
-        'aria-label': 'Markdown editor'
+        'aria-label': 'Markdown editor',
+        spellcheck: 'true',
+        autocorrect: 'on',
+        autocapitalize: 'sentences'
       }
     }
   });

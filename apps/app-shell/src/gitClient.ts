@@ -81,6 +81,15 @@ export interface AutoCommitConfig {
   messageTemplate: string;
 }
 
+export type ExportFormat = 'html' | 'pdf';
+
+export interface ExportDocumentResponse {
+  path: string | null;
+  bytesWritten: number;
+  format: ExportFormat;
+  cancelled: boolean;
+}
+
 export type GitClientErrorCode = 'NON_GIT_FOLDER' | 'FILE_NOT_FOUND' | 'UNKNOWN';
 
 export class GitClientError extends Error {
@@ -125,6 +134,12 @@ export interface GitClient {
     switchAfterCreate?: boolean
   ): Promise<RepoBranchChangeResponse>;
   repoBranchSwitch(repoPath: string, branchName: string): Promise<RepoBranchChangeResponse>;
+  exportDocument(
+    markdown: string,
+    filePathHint: string,
+    format: ExportFormat
+  ): Promise<ExportDocumentResponse>;
+  checkForUpdates(): Promise<string>;
 }
 
 interface RawRepoInfo {
@@ -186,6 +201,13 @@ interface RawFileDiffResponse {
   commit_hash: string;
   previous_commit_hash: string | null;
   patch: string;
+}
+
+interface RawExportDocumentResponse {
+  path: string | null;
+  bytes_written: number;
+  format: ExportFormat;
+  cancelled: boolean;
 }
 
 interface MockCommit {
@@ -297,6 +319,15 @@ function mapFileDiff(raw: RawFileDiffResponse): FileDiffResponse {
     commitHash: raw.commit_hash,
     previousCommitHash: raw.previous_commit_hash,
     patch: raw.patch
+  };
+}
+
+function mapExportDocumentResponse(raw: RawExportDocumentResponse): ExportDocumentResponse {
+  return {
+    path: raw.path,
+    bytesWritten: raw.bytes_written,
+    format: raw.format,
+    cancelled: raw.cancelled
   };
 }
 
@@ -482,6 +513,20 @@ function createTauriClient(): GitClient {
           branchName
         })
       );
+    },
+
+    async exportDocument(markdown, filePathHint, format) {
+      return mapExportDocumentResponse(
+        await invokeCommand<RawExportDocumentResponse>('export_document', {
+          markdown,
+          filePathHint,
+          format
+        })
+      );
+    },
+
+    async checkForUpdates() {
+      return invokeCommand<string>('check_for_updates', {});
     }
   };
 }
@@ -972,6 +1017,47 @@ function createMockClient(): GitClient {
       return {
         currentBranch: normalizedBranchName
       };
+    },
+
+    async exportDocument(markdown, filePathHint, format) {
+      const normalizedFormat = format === 'pdf' ? 'pdf' : 'html';
+      const exportPayload =
+        normalizedFormat === 'html'
+          ? `<!doctype html><html><body><pre>${markdown
+              .replaceAll('&', '&amp;')
+              .replaceAll('<', '&lt;')
+              .replaceAll('>', '&gt;')}</pre></body></html>`
+          : markdown;
+      const defaultPath = filePathHint
+        .replace(/\.[^/.]+$/, '')
+        .replace(/\\/g, '/')
+        .split('/')
+        .filter(Boolean)
+        .pop() ?? 'document';
+      const suggestedPath = `${defaultPath}.${normalizedFormat}`;
+
+      if (typeof window !== 'undefined') {
+        const blob = new Blob([exportPayload], {
+          type: normalizedFormat === 'pdf' ? 'application/pdf' : 'text/html;charset=utf-8'
+        });
+        const objectUrl = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = objectUrl;
+        anchor.download = suggestedPath;
+        anchor.click();
+        URL.revokeObjectURL(objectUrl);
+      }
+
+      return {
+        path: suggestedPath,
+        bytesWritten: exportPayload.length,
+        format: normalizedFormat,
+        cancelled: false
+      };
+    },
+
+    async checkForUpdates() {
+      return 'Auto-update integration point is configured for release CI.';
     }
   };
 }

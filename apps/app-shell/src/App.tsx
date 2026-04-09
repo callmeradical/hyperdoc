@@ -4,6 +4,7 @@ import type {
   MarkdownImageFileInsertRequest,
   MarkdownImageFileInsertResult
 } from '@hyperdoc/editor';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   applyTheme,
@@ -35,6 +36,7 @@ import {
 } from './editorModes';
 import {
   CommitLogEntry,
+  ExportFormat,
   FileDiffResponse,
   gitClient,
   isNonGitError,
@@ -112,6 +114,18 @@ type DirtyCloseDecision = 'save' | 'discard' | 'cancel';
 interface DirtyClosePromptState {
   isOpen: boolean;
   dirtyTabs: string[];
+}
+
+interface ExportState {
+  isExporting: boolean;
+  format: ExportFormat | null;
+  progress: number;
+  message: string | null;
+  isError: boolean;
+}
+
+interface MenuActionPayload {
+  action?: string;
 }
 
 const REPO_REGISTRY_KEY = 'hyperdoc.repo-registry.v1';
@@ -500,6 +514,34 @@ function describeActiveFileState(status: RepoStatusResponse | null, filePath: st
   return entry.states.join(', ');
 }
 
+function shouldUseTauriRuntime(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+
+  return '__TAURI_INTERNALS__' in window || '__TAURI__' in window;
+}
+
+async function notifyUser(message: string): Promise<void> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return;
+  }
+
+  if (window.Notification.permission === 'granted') {
+    new window.Notification('Hyperdoc', { body: message });
+    return;
+  }
+
+  if (window.Notification.permission !== 'default') {
+    return;
+  }
+
+  const permission = await window.Notification.requestPermission();
+  if (permission === 'granted') {
+    new window.Notification('Hyperdoc', { body: message });
+  }
+}
+
 export function App() {
   const [pathname, setPathname] = useState(initialPathname);
   const route = useMemo(() => parseRoute(pathname), [pathname]);
@@ -557,6 +599,13 @@ export function App() {
   });
   const [manualCommitMessage, setManualCommitMessage] = useState('Update workspace changes');
   const [isCommitting, setIsCommitting] = useState(false);
+  const [exportState, setExportState] = useState<ExportState>({
+    isExporting: false,
+    format: null,
+    progress: 0,
+    message: null,
+    isError: false
+  });
   const [lastAction, setLastAction] = useState<string | null>(null);
   const tabsRef = useRef(tabs);
   const tabOrderRef = useRef(tabOrder);
@@ -896,6 +945,13 @@ export function App() {
       setDirtyClosePromptState({
         isOpen: false,
         dirtyTabs: []
+      });
+      setExportState({
+        isExporting: false,
+        format: null,
+        progress: 0,
+        message: null,
+        isError: false
       });
       setIsSidebarVisible(true);
       setLastAction(null);
@@ -1862,6 +1918,122 @@ export function App() {
     [activeFilePath, activeRepo, saveTabMarkdown]
   );
 
+  const handleExport = useCallback(
+    async (format: ExportFormat) => {
+      if (!activeRepo || !activeFilePath) {
+        setExportState({
+          isExporting: false,
+          format,
+          progress: 0,
+          message: 'Select an active markdown file before exporting.',
+          isError: true
+        });
+        return;
+      }
+
+      const activeTabForExport = tabs[activeFilePath];
+      if (!activeTabForExport) {
+        setExportState({
+          isExporting: false,
+          format,
+          progress: 0,
+          message: `Unable to export ${activeFilePath} because it is not loaded yet.`,
+          isError: true
+        });
+        return;
+      }
+
+      setExportState({
+        isExporting: true,
+        format,
+        progress: 8,
+        message: `Opening destination picker for ${format.toUpperCase()} export...`,
+        isError: false
+      });
+
+      const progressTimer = globalThis.setInterval(() => {
+        setExportState((current) => {
+          if (!current.isExporting) {
+            return current;
+          }
+
+          return {
+            ...current,
+            progress: Math.min(current.progress + 12, 84)
+          };
+        });
+      }, 180);
+
+      try {
+        const response = await gitClient.exportDocument(
+          activeTabForExport.markdown,
+          activeFilePath,
+          format
+        );
+
+        globalThis.clearInterval(progressTimer);
+
+        if (response.cancelled) {
+          const cancelledMessage = `Cancelled ${format.toUpperCase()} export for ${activeFilePath}.`;
+          setExportState({
+            isExporting: false,
+            format,
+            progress: 0,
+            message: cancelledMessage,
+            isError: false
+          });
+          setLastAction(cancelledMessage);
+          return;
+        }
+
+        const destinationPath = response.path ?? `${activeFilePath}.${format}`;
+        const completionMessage = `Exported ${activeFilePath} to ${format.toUpperCase()} (${response.bytesWritten} bytes) at ${destinationPath}`;
+        setExportState({
+          isExporting: false,
+          format,
+          progress: 100,
+          message: completionMessage,
+          isError: false
+        });
+        setLastAction(completionMessage);
+        void notifyUser(completionMessage);
+      } catch (error) {
+        globalThis.clearInterval(progressTimer);
+        const message = `Export failed: ${summarizeError(error)}`;
+        setExportState({
+          isExporting: false,
+          format,
+          progress: 0,
+          message,
+          isError: true
+        });
+        setLastAction(message);
+      }
+    },
+    [activeFilePath, activeRepo, tabs]
+  );
+
+  const handleCheckForUpdates = useCallback(async () => {
+    try {
+      const message = await gitClient.checkForUpdates();
+      setLastAction(message);
+      setExportState((current) => ({
+        ...current,
+        message,
+        isError: false
+      }));
+      void notifyUser(message);
+    } catch (error) {
+      const message = `Update check failed: ${summarizeError(error)}`;
+      setLastAction(message);
+      setExportState((current) => ({
+        ...current,
+        message,
+        isError: true
+      }));
+    }
+  }, []);
+
   const requestDirtyCloseDecision = useCallback((dirtyTabs: string[]): Promise<DirtyCloseDecision> => {
     setDirtyClosePromptState({
       isOpen: true,
@@ -1973,6 +2145,43 @@ export function App() {
       closeDecisionResolverRef.current = null;
     };
   }, [requestDirtyCloseDecision, saveDirtyTabs]);
+
+  useEffect(() => {
+    if (!shouldUseTauriRuntime()) {
+      return;
+    }
+
+    let unlistenMenuEvents: (() => void) | null = null;
+
+    void listen<MenuActionPayload>('hyperdoc://menu', (event) => {
+      const action = event.payload?.action ?? '';
+      if (action === 'export-html') {
+        void handleExport('html');
+        return;
+      }
+
+      if (action === 'export-pdf') {
+        void handleExport('pdf');
+        return;
+      }
+
+      if (action === 'check-updates') {
+        void handleCheckForUpdates();
+      }
+    })
+      .then((unlisten) => {
+        unlistenMenuEvents = unlisten;
+      })
+      .catch(() => {
+        // Ignore in non-Tauri runtime.
+      });
+
+    return () => {
+      if (unlistenMenuEvents) {
+        unlistenMenuEvents();
+      }
+    };
+  }, [handleCheckForUpdates, handleExport]);
 
   if (route.kind === 'welcome') {
     return (
@@ -2383,6 +2592,25 @@ export function App() {
           >
             File history
           </button>
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={() => void handleExport('html')}
+            disabled={!activeFilePath || exportState.isExporting}
+          >
+            {exportState.isExporting && exportState.format === 'html' ? 'Exporting HTML...' : 'Export HTML'}
+          </button>
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={() => void handleExport('pdf')}
+            disabled={!activeFilePath || exportState.isExporting}
+          >
+            {exportState.isExporting && exportState.format === 'pdf' ? 'Exporting PDF...' : 'Export PDF'}
+          </button>
+          <button type="button" className="button-secondary" onClick={() => void handleCheckForUpdates()}>
+            Check updates
+          </button>
           <button type="button" className="button-secondary" onClick={handleOpenCollabFromWorkspace}>
             Collaborate
           </button>
@@ -2427,6 +2655,16 @@ export function App() {
             onClose={handleCloseTab}
             onMove={handleMoveTab}
           />
+          {exportState.message ? (
+            <section className={exportState.isError ? 'panel-state panel-state-error export-status' : 'panel-state export-status'}>
+              <p>{exportState.message}</p>
+              {exportState.isExporting ? (
+                <progress className="export-progress" value={exportState.progress} max={100}>
+                  {exportState.progress}%
+                </progress>
+              ) : null}
+            </section>
+          ) : null}
           <EditorPane
             filePath={activeFilePath}
             markdown={activeTab?.markdown ?? ''}

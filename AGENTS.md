@@ -17,6 +17,18 @@ npm run build:desktop
 npm run test:installers
 ```
 
+## Installer Packaging (Platform Runner)
+
+Use `cargo tauri build` with explicit bundles per runner OS:
+
+```bash
+# macOS runner
+cargo tauri build --config apps/desktop/src-tauri/tauri.conf.json --bundles app,dmg
+
+# Windows runner
+cargo tauri build --config apps/desktop/src-tauri/tauri.conf.json --bundles msi,nsis
+```
+
 ## Dev Startup
 
 `npm run dev` requires `HYPERDOC_COLLAB_URL`.

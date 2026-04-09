@@ -154,6 +154,8 @@ function updateLanguageOptions(selectElement: HTMLSelectElement, language: strin
 function createCodeBlockNodeView(props: NodeViewRendererProps) {
   const container = document.createElement('div');
   container.className = 'hyperdoc-code-block-node';
+  container.spellcheck = false;
+  container.setAttribute('data-hyperdoc-spellcheck-skip', 'true');
 
   const controls = document.createElement('div');
   controls.className = 'hyperdoc-code-block-controls';
@@ -175,8 +177,10 @@ function createCodeBlockNodeView(props: NodeViewRendererProps) {
 
   const fallbackPre = document.createElement('pre');
   fallbackPre.className = 'hyperdoc-code-block-fallback';
+  fallbackPre.spellcheck = false;
   const fallbackCode = document.createElement('code');
   fallbackCode.className = 'hyperdoc-code-block-fallback-code';
+  fallbackCode.spellcheck = false;
   fallbackPre.append(fallbackCode);
 
   controls.append(languageLabel);
@@ -333,13 +337,21 @@ export const SyntaxCodeBlock = CodeBlock.extend({
     const codeAttributes = language
       ? {
           class: `${this.options.languageClassPrefix}${language}`,
-          'data-language': language
+          'data-language': language,
+          spellcheck: 'false',
+          'data-hyperdoc-spellcheck-skip': 'true'
         }
-      : {};
+      : {
+          spellcheck: 'false',
+          'data-hyperdoc-spellcheck-skip': 'true'
+        };
 
     return [
       'pre',
-      mergeAttributes(HTMLAttributes, language ? { 'data-language': language } : {}),
+      mergeAttributes(HTMLAttributes, language ? { 'data-language': language } : {}, {
+        spellcheck: 'false',
+        'data-hyperdoc-spellcheck-skip': 'true'
+      }),
       ['code', codeAttributes, 0]
     ];
   },

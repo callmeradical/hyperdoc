@@ -440,7 +440,7 @@
     {
       "id": "US-014",
       "title": "Add real-time collaboration with presence and offline merge",
-      "status": "in_progress",
+      "status": "done",
       "dependsOn": [
         "US-002",
         "US-003",
@@ -455,13 +455,13 @@
         "Negative case: network drop during editing does not crash editor; reconnect merges queued operations without dropping local changes."
       ],
       "startedAt": "2026-04-09T21:59:40.057335+00:00",
-      "completedAt": null,
-      "updatedAt": "2026-04-09T21:59:40.057505+00:00"
+      "completedAt": "2026-04-09T22:16:19.578175+00:00",
+      "updatedAt": "2026-04-09T22:16:19.577917+00:00"
     },
     {
       "id": "US-015",
       "title": "Deliver export, installers, spell check, and platform polish",
-      "status": "open",
+      "status": "in_progress",
       "dependsOn": [
         "US-011",
         "US-013"
@@ -475,7 +475,10 @@
         "Add platform packaging docs and CI steps for code signing/notarization-ready outputs and reproducible installer generation.",
         "Example case: user exports current document to PDF and HTML and both files open with expected rendered content.",
         "Negative case: installer build failure on one platform blocks release, reports actionable diagnostics, and does not publish partial artifacts."
-      ]
+      ],
+      "startedAt": "2026-04-09T22:16:21.669943+00:00",
+      "completedAt": null,
+      "updatedAt": "2026-04-09T22:16:21.670152+00:00"
     }
   ]
 }

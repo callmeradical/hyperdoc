@@ -56,6 +56,13 @@ npm run build:desktop
 npm run test:installers
 ```
 
+## Desktop packaging and release
+
+Installer configuration, signing inputs, and CI release gating details live in:
+
+- [`docs/platform-packaging.md`](docs/platform-packaging.md)
+- [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml)
+
 ## Startup preflight behavior
 
 `npm run dev` runs a preflight check and fails fast with actionable output if requirements are missing.

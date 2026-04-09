@@ -1,0 +1,108 @@
+name: desktop-release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-installers:
+    name: Build Installers (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    env:
+      CARGO_INCREMENTAL: "0"
+      SOURCE_DATE_EPOCH: ${{ github.event.head_commit.timestamp || github.run_id }}
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify installer config
+        run: npm run test:installers
+
+      - name: Build app shell
+        run: npm run build
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --locked --version '^2'
+
+      - name: Build platform installers
+        shell: bash
+        run: |
+          if [ "${RUNNER_OS}" = "macOS" ]; then
+            cargo tauri build --config apps/desktop/src-tauri/tauri.conf.json --bundles app,dmg
+          elif [ "${RUNNER_OS}" = "Windows" ]; then
+            cargo tauri build --config apps/desktop/src-tauri/tauri.conf.json --bundles msi,nsis
+          else
+            echo "Unsupported runner OS: ${RUNNER_OS}" >&2
+            exit 1
+          fi
+
+      - name: Diagnostics on installer failure
+        if: failure()
+        shell: bash
+        run: |
+          echo "Installer build failed on ${RUNNER_OS}. Review the build logs above."
+          echo "Expected installer output directories:"
+          echo "- apps/desktop/src-tauri/target/release/bundle"
+          echo "- target/release/bundle"
+          if [ -d apps/desktop/src-tauri/target/release/bundle ]; then
+            find apps/desktop/src-tauri/target/release/bundle -maxdepth 3 -type f
+          fi
+          if [ -d target/release/bundle ]; then
+            find target/release/bundle -maxdepth 3 -type f
+          fi
+
+      - name: Upload platform artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-bundle-${{ runner.os }}
+          path: |
+            apps/desktop/src-tauri/target/release/bundle
+            target/release/bundle
+          if-no-files-found: error
+
+  publish-ready:
+    name: Publish Gate
+    needs: build-installers
+    runs-on: ubuntu-latest
+    if: ${{ needs.build-installers.result == 'success' }}
+    steps:
+      - name: Download bundles
+        uses: actions/download-artifact@v4
+        with:
+          path: bundled-installers
+
+      - name: Validate complete platform set
+        shell: bash
+        run: |
+          ls -R bundled-installers
+          echo "Both platform installer jobs passed. Release publication can proceed."
