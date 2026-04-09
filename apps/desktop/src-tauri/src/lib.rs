@@ -21,6 +21,11 @@ fn repo_open(path: String) -> Result<git_layer::RepoInfo, String> {
 }
 
 #[tauri::command]
+fn repo_files(repo_path: String) -> Result<Vec<String>, String> {
+    git_layer::repo_files(&repo_path)
+}
+
+#[tauri::command]
 fn file_read(repo_path: String, file_path: String) -> Result<git_layer::FileReadResponse, String> {
     git_layer::file_read(&repo_path, &file_path)
 }
@@ -67,6 +72,7 @@ pub fn run() {
             healthcheck,
             repo_init,
             repo_open,
+            repo_files,
             file_read,
             file_write,
             repo_status,

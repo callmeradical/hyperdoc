@@ -226,7 +226,7 @@
     {
       "id": "US-003",
       "title": "Deliver Rust git command layer and debounced auto-commit",
-      "status": "in_progress",
+      "status": "done",
       "dependsOn": [
         "US-001"
       ],
@@ -239,13 +239,13 @@
         "Negative case: when repository has merge conflict markers or detached HEAD state, auto-commit is blocked and user receives clear remediation message."
       ],
       "startedAt": "2026-04-09T18:44:19.470960+00:00",
-      "completedAt": null,
-      "updatedAt": "2026-04-09T18:44:19.471553+00:00"
+      "completedAt": "2026-04-09T18:54:14.728022+00:00",
+      "updatedAt": "2026-04-09T18:54:14.727712+00:00"
     },
     {
       "id": "US-004",
       "title": "Build application shell with welcome flow and workspace routes",
-      "status": "open",
+      "status": "in_progress",
       "dependsOn": [
         "US-002",
         "US-003"
@@ -257,7 +257,10 @@
         "Wire file open/save actions between UI and git command layer.",
         "Example case: from `/welcome`, user opens a repo, selects `docs/spec.md`, edits content, and save updates file plus git status indicator.",
         "Negative case: opening a non-git folder fails gracefully with dialog explaining requirement and option to initialize repository."
-      ]
+      ],
+      "startedAt": "2026-04-09T18:54:16.804480+00:00",
+      "completedAt": null,
+      "updatedAt": "2026-04-09T18:54:16.804693+00:00"
     },
     {
       "id": "US-005",

@@ -1,7 +1,7 @@
 use git2::Repository;
 use hyperdoc_desktop_lib::git_layer::{
-    file_write, repo_commit, repo_init, repo_log, repo_open, repo_status, AutoCommitConfig,
-    AutoCommitManager, AutoCommitOutcome,
+    file_write, repo_commit, repo_files, repo_init, repo_log, repo_open, repo_status,
+    AutoCommitConfig, AutoCommitManager, AutoCommitOutcome,
 };
 use std::fs;
 use std::path::Path;
@@ -134,6 +134,41 @@ fn status_commit_and_log_cover_basic_responses() {
         .changed_files
         .iter()
         .any(|path| path == "README.md"));
+}
+
+#[test]
+fn repo_files_lists_markdown_files_from_nested_directories() {
+    let (_temp_dir, repo_path, manager) = init_repo();
+
+    file_write(
+        &repo_path,
+        "README.md",
+        "# Root doc\n",
+        Some(disabled_auto_commit()),
+        &manager,
+    )
+    .expect("write README");
+
+    file_write(
+        &repo_path,
+        "docs/spec.md",
+        "# Nested doc\n",
+        Some(disabled_auto_commit()),
+        &manager,
+    )
+    .expect("write nested markdown");
+
+    file_write(
+        &repo_path,
+        "docs/notes.txt",
+        "not markdown\n",
+        Some(disabled_auto_commit()),
+        &manager,
+    )
+    .expect("write non-markdown file");
+
+    let files = repo_files(&repo_path).expect("list repository files");
+    assert_eq!(files, vec![String::from("README.md"), String::from("docs/spec.md")]);
 }
 
 #[test]

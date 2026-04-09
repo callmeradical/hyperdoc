@@ -1,56 +1,352 @@
 :root {
-  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
-  color: #1c2428;
-  background: linear-gradient(145deg, #f6fbf7 0%, #eef4f1 100%);
+  --ink-900: #111a24;
+  --ink-700: #2b3947;
+  --ink-500: #506477;
+  --line-300: #bac8d4;
+  --line-200: #d6e0e8;
+  --line-100: #e8edf2;
+  --surface-900: #14212b;
+  --surface-100: #f6f8fb;
+  --surface-50: #fbfcfe;
+  --accent-700: #0f7a68;
+  --accent-500: #12a085;
+  --accent-100: #d9f4ee;
+  --danger-600: #ad2a40;
+  --danger-100: #fce9ec;
+  font-family: 'IBM Plex Sans', 'Segoe UI', sans-serif;
+  color: var(--ink-900);
+  background:
+    radial-gradient(circle at 0% 0%, #e7f1ff 0%, transparent 45%),
+    radial-gradient(circle at 100% 100%, #eafdf8 0%, transparent 42%),
+    linear-gradient(180deg, #f8fbfd 0%, #edf2f7 100%);
+}
+
+* {
+  box-sizing: border-box;
 }
 
 body {
   margin: 0;
+  min-height: 100vh;
 }
 
-main {
-  max-width: 900px;
-  margin: 2rem auto;
-  padding: 2rem;
-  background: rgba(255, 255, 255, 0.8);
-  border: 1px solid #d4e3dc;
-  border-radius: 1rem;
-}
-
-h1 {
-  margin-top: 0;
-}
-
-.hyperdoc-editor-content {
-  min-height: 280px;
-  margin: 1rem 0;
-  padding: 1rem;
-  border-radius: 0.75rem;
-  border: 1px solid #c4d6ce;
-  background: #ffffff;
-  outline: none;
+button,
+input {
+  font: inherit;
 }
 
 button {
   border: 0;
-  border-radius: 999px;
-  padding: 0.6rem 1rem;
-  background: #1f6f53;
+  border-radius: 0.7rem;
+  padding: 0.6rem 0.9rem;
+  background: var(--accent-700);
   color: #ffffff;
-  font-weight: 600;
+  font-weight: 650;
   cursor: pointer;
 }
 
+button:hover:enabled {
+  background: var(--accent-500);
+}
+
 button:disabled {
-  opacity: 0.6;
+  opacity: 0.65;
   cursor: not-allowed;
 }
 
-pre {
-  white-space: pre-wrap;
-  word-break: break-word;
+.button-secondary {
+  background: #ffffff;
+  color: var(--ink-700);
+  border: 1px solid var(--line-300);
+}
+
+.button-secondary:hover:enabled {
+  background: var(--surface-100);
+}
+
+input {
+  width: 100%;
+  border-radius: 0.7rem;
+  border: 1px solid var(--line-300);
+  background: #ffffff;
+  padding: 0.58rem 0.7rem;
+}
+
+input:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--accent-500);
+  outline-offset: 2px;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+.welcome-layout,
+.workspace-layout {
+  width: min(1200px, calc(100vw - 2rem));
+  margin: 1rem auto;
+}
+
+.welcome-layout {
+  display: grid;
+  gap: 1rem;
+}
+
+.welcome-header {
+  padding: 1.1rem 1.2rem;
+  border-radius: 1rem;
+  border: 1px solid var(--line-200);
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(4px);
+}
+
+.welcome-header p {
+  margin-top: 0.5rem;
+  color: var(--ink-500);
+}
+
+.welcome-grid {
+  display: grid;
+  gap: 0.9rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.welcome-card {
+  display: grid;
+  gap: 0.6rem;
   padding: 1rem;
-  border-radius: 0.75rem;
-  border: 1px solid #d4e3dc;
-  background: #f8fcfa;
+  border-radius: 1rem;
+  border: 1px solid var(--line-200);
+  background: rgba(255, 255, 255, 0.94);
+}
+
+.welcome-card p {
+  color: var(--ink-500);
+  line-height: 1.45;
+}
+
+.panel-state {
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.7rem;
+  border: 1px dashed var(--line-300);
+  color: var(--ink-500);
+  background: var(--surface-50);
+}
+
+.panel-state-error {
+  border: 1px solid #f1c6cf;
+  background: var(--danger-100);
+  color: var(--danger-600);
+}
+
+.dialog-surface {
+  border-radius: 1rem;
+  border: 1px solid #eab7c1;
+  background: #fff8fa;
+  padding: 1rem;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.dialog-details {
+  border-left: 3px solid #efcad2;
+  padding-left: 0.6rem;
+  color: #7d3c4a;
+}
+
+.dialog-actions {
+  display: flex;
+  gap: 0.55rem;
+}
+
+.workspace-layout {
+  min-height: calc(100vh - 2rem);
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 0.8rem;
+}
+
+.workspace-header {
+  border: 1px solid var(--line-200);
+  border-radius: 1rem;
+  background: rgba(255, 255, 255, 0.9);
+  padding: 0.9rem 1rem;
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: center;
+}
+
+.workspace-header p {
+  margin-top: 0.25rem;
+  color: var(--ink-500);
+}
+
+.workspace-content {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr);
+  gap: 0.8rem;
+}
+
+.sidebar-file-tree,
+.workspace-main {
+  border: 1px solid var(--line-200);
+  border-radius: 1rem;
+  background: rgba(255, 255, 255, 0.95);
+  min-height: 0;
+}
+
+.sidebar-file-tree {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  overflow: hidden;
+}
+
+.panel-header {
+  border-bottom: 1px solid var(--line-100);
+  padding: 0.75rem 0.85rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.file-tree-list {
+  margin: 0;
+  list-style: none;
+  padding: 0.5rem;
+  overflow: auto;
+}
+
+.file-tree-item {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  color: var(--ink-700);
+  border: 1px solid transparent;
+}
+
+.file-tree-item:hover,
+.file-tree-item-active {
+  background: var(--accent-100);
+  color: var(--ink-900);
+  border-color: #b2ece0;
+}
+
+.workspace-main {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  overflow: hidden;
+}
+
+.tab-bar {
+  border-bottom: 1px solid var(--line-100);
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  padding: 0.5rem;
+}
+
+.tab-item {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line-200);
+  border-radius: 999px;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.tab-item-active {
+  border-color: #8fd8cb;
+  background: #eefaf7;
+}
+
+.tab-item-loading {
+  opacity: 0.75;
+}
+
+.tab-item-error {
+  border-color: #efb4c0;
+}
+
+.tab-select,
+.tab-close {
+  background: transparent;
+  color: var(--ink-700);
+  padding: 0.35rem 0.75rem;
+  border-radius: 0;
+}
+
+.tab-select:hover:enabled,
+.tab-close:hover:enabled {
+  background: rgba(15, 122, 104, 0.12);
+}
+
+.editor-pane {
+  min-height: 0;
+  overflow: auto;
+  padding: 0.85rem;
+  display: grid;
+  gap: 0.8rem;
+  align-content: start;
+}
+
+.saving-indicator {
+  color: var(--accent-700);
+  font-weight: 650;
+}
+
+.hyperdoc-editor-content {
+  min-height: 280px;
+  margin: 0;
+  padding: 0.9rem;
+  border-radius: 0.7rem;
+  border: 1px solid var(--line-300);
+  background: #ffffff;
+  outline: none;
+}
+
+.status-bar {
+  border: 1px solid var(--line-200);
+  border-radius: 1rem;
+  background: var(--surface-900);
+  color: #f4f8fb;
+  padding: 0.6rem 0.9rem;
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  font-size: 0.93rem;
+}
+
+@media (max-width: 1024px) {
+  .welcome-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .workspace-content {
+    grid-template-columns: 230px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .welcome-layout,
+  .workspace-layout {
+    width: calc(100vw - 1rem);
+    margin: 0.5rem auto;
+  }
+
+  .welcome-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .workspace-content {
+    grid-template-columns: 1fr;
+  }
+
+  .status-bar {
+    font-size: 0.85rem;
+  }
 }

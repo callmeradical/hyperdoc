@@ -1,6 +1,7 @@
 # Activity Log
 
 ## Run Summary
+- 2026-04-09 14:54:14 | run=20260409-142043-1362 | iter=3 | mode=build | story=US-003 | duration=595s | status=success
 - 2026-04-09 14:44:17 | run=20260409-142043-1362 | iter=2 | mode=build | story=US-002 | duration=649s | status=success
 - 2026-04-09 14:33:25 | run=20260409-142043-1362 | iter=1 | mode=build | story=US-001 | duration=762s | status=success
 
@@ -25,3 +26,8 @@
 [2026-04-09 14:50:03] Implemented US-003 Rust git command layer, debounced auto-commit workflow, blocker handling, and integration tests
 [2026-04-09 14:51:38] US-003 verification complete: full lint/typecheck/unit/integration/e2e/cargo/clippy/build/build-desktop/installers plus dev startup smoke check passed
 [2026-04-09 14:53:25] Updated .ralph/progress.md with US-003 implementation, verification results, and commit details
+[2026-04-09 14:54:14] ITERATION 3 end (duration=595s)
+[2026-04-09 14:54:16] ITERATION 4 start (mode=build story=US-004)
+[2026-04-09 14:54:36] Start US-004 iteration 4: application shell, welcome flow, workspace routes
+[2026-04-09 15:02:24] US-004 major implementation: welcome/workspace routes, shell components, git bridge, repo_files command
+[2026-04-09 15:07:43] US-004 verification complete: quality gates + browser flow passed

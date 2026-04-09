@@ -193,6 +193,19 @@ pub fn repo_open(path: &str) -> Result<RepoInfo, String> {
     repo_info(&repo)
 }
 
+pub fn repo_files(repo_path: &str) -> Result<Vec<String>, String> {
+    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+    let repo_root = repo_root(&repo)?;
+
+    let mut files = Vec::new();
+    collect_markdown_files(&repo_root, &repo_root, &mut files)?;
+
+    files.sort();
+    files.dedup();
+
+    Ok(files)
+}
+
 pub fn file_read(repo_path: &str, file_path: &str) -> Result<FileReadResponse, String> {
     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
     let repo_root = repo_root(&repo)?;
@@ -552,6 +565,68 @@ fn repo_info(repo: &Repository) -> Result<RepoInfo, String> {
         current_branch: branch,
         detached_head,
     })
+}
+
+fn collect_markdown_files(
+    repo_root: &Path,
+    current_dir: &Path,
+    files: &mut Vec<String>,
+) -> Result<(), String> {
+    let entries = fs::read_dir(current_dir).map_err(|error| {
+        format!(
+            "Failed to read directory {}: {error}",
+            current_dir.display()
+        )
+    })?;
+
+    for entry_result in entries {
+        let entry = entry_result.map_err(|error| {
+            format!(
+                "Failed to inspect directory entry in {}: {error}",
+                current_dir.display()
+            )
+        })?;
+
+        let path = entry.path();
+        let file_type = entry.file_type().map_err(|error| {
+            format!("Failed to inspect file type for {}: {error}", path.display())
+        })?;
+
+        if file_type.is_dir() {
+            if entry.file_name() == ".git" {
+                continue;
+            }
+
+            collect_markdown_files(repo_root, &path, files)?;
+            continue;
+        }
+
+        if !file_type.is_file() {
+            continue;
+        }
+
+        let is_markdown = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| extension.eq_ignore_ascii_case("md"))
+            .unwrap_or(false);
+
+        if !is_markdown {
+            continue;
+        }
+
+        let relative_path = path.strip_prefix(repo_root).map_err(|error| {
+            format!(
+                "Failed to normalize file path {} relative to {}: {error}",
+                path.display(),
+                repo_root.display()
+            )
+        })?;
+
+        files.push(normalize_path_for_display(relative_path));
+    }
+
+    Ok(())
 }
 
 fn repo_root(repo: &Repository) -> Result<PathBuf, String> {

@@ -1,41 +1,906 @@
-import { useMemo, useState } from 'react';
-import { MarkdownEditor } from '@hyperdoc/editor';
-import { createPluginHost } from '@hyperdoc/plugin-host';
-import { resolveCollabEndpoint } from '@hyperdoc/sync';
-import { applyTheme } from '@hyperdoc/themes';
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { EditorPane } from './components/EditorPane';
+import { SidebarFileTree } from './components/SidebarFileTree';
+import { StatusBar } from './components/StatusBar';
+import { TabBar } from './components/TabBar';
+import { gitClient, isNonGitError, RepoInfo, RepoStatusResponse } from './gitClient';
 
-const INITIAL_MARKDOWN = `# Hyperdoc Editor\n\nStart writing with **markdown WYSIWYG** support.\n\n| Feature | Status |\n| --- | --- |\n| Roundtrip | Ready |\n| Tables | Ready |\n`;
+type Route =
+  | {
+      kind: 'welcome';
+    }
+  | {
+      kind: 'workspace';
+      repoId: string;
+      filePath: string | null;
+    };
+
+interface RepoRegistryEntry {
+  id: string;
+  rootPath: string;
+  label: string;
+  source: 'local' | 'clone' | 'managed';
+  remoteUrl: string | null;
+}
+
+interface RepoFilesState {
+  isLoading: boolean;
+  files: string[];
+  errorMessage: string | null;
+}
+
+interface TabState {
+  isLoading: boolean;
+  isSaving: boolean;
+  markdown: string;
+  errorMessage: string | null;
+}
+
+interface InitPrompt {
+  path: string;
+  details: string;
+}
+
+const REPO_REGISTRY_KEY = 'hyperdoc.repo-registry.v1';
+
+const DEFAULT_AUTO_COMMIT_CONFIG = {
+  enabled: false,
+  debounceMs: 500,
+  messageTemplate: 'Auto-save {{file_path}} at {{timestamp}}'
+};
+
+function initialPathname(): string {
+  if (typeof window === 'undefined') {
+    return '/welcome';
+  }
+
+  return window.location.pathname || '/welcome';
+}
+
+function decodeRouteSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+function decodeFilePath(encodedPath: string): string {
+  return encodedPath
+    .split('/')
+    .filter((segment) => segment.length > 0)
+    .map((segment) => decodeRouteSegment(segment))
+    .join('/');
+}
+
+function encodeFilePath(filePath: string): string {
+  return filePath
+    .split('/')
+    .filter((segment) => segment.length > 0)
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+}
+
+function parseRoute(pathname: string): Route {
+  if (pathname === '/welcome' || pathname === '/') {
+    return { kind: 'welcome' };
+  }
+
+  const workspaceMatch = pathname.match(/^\/repo\/([^/]+)\/file(?:\/(.*))?$/);
+  if (workspaceMatch) {
+    const repoId = decodeRouteSegment(workspaceMatch[1]);
+    const filePath = workspaceMatch[2] ? decodeFilePath(workspaceMatch[2]) : null;
+    return {
+      kind: 'workspace',
+      repoId,
+      filePath
+    };
+  }
+
+  return { kind: 'welcome' };
+}
+
+function buildWorkspacePath(repoId: string, filePath: string | null): string {
+  const encodedRepoId = encodeURIComponent(repoId);
+  if (!filePath) {
+    return `/repo/${encodedRepoId}/file`;
+  }
+
+  return `/repo/${encodedRepoId}/file/${encodeFilePath(filePath)}`;
+}
+
+function normalizeInputPath(value: string): string {
+  return value.trim();
+}
+
+function readRepoRegistry(): RepoRegistryEntry[] {
+  if (typeof window === 'undefined') {
+    return [];
+  }
+
+  try {
+    const raw = window.localStorage.getItem(REPO_REGISTRY_KEY);
+    if (!raw) {
+      return [];
+    }
+
+    const parsed = JSON.parse(raw) as RepoRegistryEntry[];
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+
+    return parsed.filter((entry) => {
+      return (
+        entry &&
+        typeof entry.id === 'string' &&
+        typeof entry.rootPath === 'string' &&
+        typeof entry.label === 'string' &&
+        (entry.source === 'local' || entry.source === 'clone' || entry.source === 'managed')
+      );
+    });
+  } catch {
+    return [];
+  }
+}
+
+function writeRepoRegistry(entries: RepoRegistryEntry[]): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  window.localStorage.setItem(REPO_REGISTRY_KEY, JSON.stringify(entries));
+}
+
+function generateRepoId(rootPath: string): string {
+  let hash = 0;
+  const seed = `${rootPath}:${Date.now()}:${Math.random().toString(16).slice(2)}`;
+  for (const character of seed) {
+    hash = (hash << 5) - hash + character.charCodeAt(0);
+    hash |= 0;
+  }
+
+  return `repo-${Math.abs(hash).toString(36)}`;
+}
+
+function inferRepoLabel(rootPath: string): string {
+  const normalized = rootPath.replace(/\\/g, '/').replace(/\/$/, '');
+  const pieces = normalized.split('/').filter((segment) => segment.length > 0);
+  if (pieces.length === 0) {
+    return rootPath;
+  }
+
+  return pieces[pieces.length - 1];
+}
+
+function findEntryByRootPath(entries: RepoRegistryEntry[], rootPath: string): RepoRegistryEntry | null {
+  return entries.find((entry) => entry.rootPath === rootPath) ?? null;
+}
+
+function upsertRepoEntry(
+  entries: RepoRegistryEntry[],
+  repo: RepoInfo,
+  source: RepoRegistryEntry['source'],
+  remoteUrl: string | null
+): { updatedEntries: RepoRegistryEntry[]; selectedEntry: RepoRegistryEntry } {
+  const existingEntry = findEntryByRootPath(entries, repo.rootPath);
+
+  if (existingEntry) {
+    const selectedEntry: RepoRegistryEntry = {
+      ...existingEntry,
+      source,
+      remoteUrl
+    };
+
+    const updatedEntries = entries.map((entry) =>
+      entry.id === existingEntry.id ? selectedEntry : entry
+    );
+
+    return {
+      updatedEntries,
+      selectedEntry
+    };
+  }
+
+  const selectedEntry: RepoRegistryEntry = {
+    id: generateRepoId(repo.rootPath),
+    rootPath: repo.rootPath,
+    label: inferRepoLabel(repo.rootPath),
+    source,
+    remoteUrl
+  };
+
+  return {
+    updatedEntries: [...entries, selectedEntry],
+    selectedEntry
+  };
+}
+
+function buildSeedReadme(source: RepoRegistryEntry['source'], remoteUrl: string | null): string {
+  if (source === 'clone') {
+    return `# Cloned Repository\n\nRemote: ${remoteUrl ?? 'unknown'}\n\nThis workspace was prepared by Hyperdoc.`;
+  }
+
+  if (source === 'managed') {
+    return '# Managed Hyperdoc Repository\n\nThis repository was created from the welcome flow.';
+  }
+
+  return '# Hyperdoc Repository';
+}
+
+function buildSeedSpec(source: RepoRegistryEntry['source'], remoteUrl: string | null): string {
+  if (source === 'clone') {
+    return `# Specification\n\nSource remote: ${remoteUrl ?? 'unknown'}\n\n- [ ] Review imported project context\n- [ ] Update goals\n`;
+  }
+
+  if (source === 'managed') {
+    return '# Specification\n\n## Problem\nDescribe what this repository should solve.\n';
+  }
+
+  return '# Specification';
+}
+
+function summarizeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function describeActiveFileState(status: RepoStatusResponse | null, filePath: string | null): string {
+  if (!filePath) {
+    return 'No file selected';
+  }
+
+  if (!status) {
+    return 'Status unavailable';
+  }
+
+  const entry = status.entries.find((candidate) => candidate.path === filePath);
+  if (!entry) {
+    return 'clean';
+  }
+
+  return entry.states.join(', ');
+}
 
 export function App() {
-  const pluginHost = useMemo(() => {
-    const host = createPluginHost();
-    host.register({ name: 'core-markdown', version: '0.2.0' });
-    return host;
+  const [pathname, setPathname] = useState(initialPathname);
+  const route = useMemo(() => parseRoute(pathname), [pathname]);
+
+  const [repoRegistry, setRepoRegistry] = useState<RepoRegistryEntry[]>(readRepoRegistry);
+
+  const [openLocalPath, setOpenLocalPath] = useState('/demo/hyperdoc');
+  const [cloneRemoteUrl, setCloneRemoteUrl] = useState('https://example.com/hyperdoc.git');
+  const [cloneDestinationPath, setCloneDestinationPath] = useState('/demo/cloned-hyperdoc');
+  const [managedPath, setManagedPath] = useState('/demo/managed-hyperdoc');
+  const [welcomeBusyAction, setWelcomeBusyAction] = useState<string | null>(null);
+  const [welcomeErrorMessage, setWelcomeErrorMessage] = useState<string | null>(null);
+  const [initPrompt, setInitPrompt] = useState<InitPrompt | null>(null);
+
+  const [repoFilesState, setRepoFilesState] = useState<RepoFilesState>({
+    isLoading: false,
+    files: [],
+    errorMessage: null
+  });
+  const [repoStatus, setRepoStatus] = useState<RepoStatusResponse | null>(null);
+  const [tabOrder, setTabOrder] = useState<string[]>([]);
+  const [tabs, setTabs] = useState<Record<string, TabState>>({});
+  const [lastAction, setLastAction] = useState<string | null>(null);
+
+  const activeRepo =
+    route.kind === 'workspace'
+      ? repoRegistry.find((entry) => entry.id === route.repoId) ?? null
+      : null;
+  const activeFilePath = route.kind === 'workspace' ? route.filePath : null;
+
+  const navigate = useCallback((nextPathname: string, replace = false) => {
+    if (typeof window !== 'undefined') {
+      if (replace) {
+        window.history.replaceState(null, '', nextPathname);
+      } else {
+        window.history.pushState(null, '', nextPathname);
+      }
+    }
+
+    setPathname(nextPathname);
   }, []);
 
-  const endpoint = resolveCollabEndpoint(import.meta.env.VITE_COLLAB_URL ?? 'ws://127.0.0.1:1234');
-  const activeTheme = applyTheme('cadmium-light');
-  const [currentMarkdown, setCurrentMarkdown] = useState(INITIAL_MARKDOWN);
-  const [savedMarkdown, setSavedMarkdown] = useState(INITIAL_MARKDOWN);
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+
+    const onPopstate = () => {
+      setPathname(window.location.pathname || '/welcome');
+    };
+
+    window.addEventListener('popstate', onPopstate);
+    return () => window.removeEventListener('popstate', onPopstate);
+  }, []);
+
+  useEffect(() => {
+    if (pathname === '/') {
+      navigate('/welcome', true);
+    }
+  }, [pathname, navigate]);
+
+  const registerRepo = useCallback(
+    (repo: RepoInfo, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
+      const { updatedEntries, selectedEntry } = upsertRepoEntry(
+        repoRegistry,
+        repo,
+        source,
+        remoteUrl
+      );
+      setRepoRegistry(updatedEntries);
+      writeRepoRegistry(updatedEntries);
+      return selectedEntry;
+    },
+    [repoRegistry]
+  );
+
+  const refreshRepoFiles = useCallback(async (repoPath: string) => {
+    setRepoFilesState((current) => ({
+      ...current,
+      isLoading: true,
+      errorMessage: null
+    }));
+
+    try {
+      const files = await gitClient.repoFiles(repoPath);
+      setRepoFilesState({
+        isLoading: false,
+        files,
+        errorMessage: null
+      });
+    } catch (error) {
+      setRepoFilesState({
+        isLoading: false,
+        files: [],
+        errorMessage: summarizeError(error)
+      });
+    }
+  }, []);
+
+  const refreshRepoStatus = useCallback(async (repoPath: string) => {
+    try {
+      const nextStatus = await gitClient.repoStatus(repoPath);
+      setRepoStatus(nextStatus);
+    } catch (error) {
+      setLastAction(`Status refresh failed: ${summarizeError(error)}`);
+    }
+  }, []);
+
+  const loadTab = useCallback(async (repoPath: string, filePath: string) => {
+    setTabs((currentTabs) => {
+      const currentTab = currentTabs[filePath];
+      return {
+        ...currentTabs,
+        [filePath]: {
+          isLoading: true,
+          isSaving: false,
+          markdown: currentTab?.markdown ?? '',
+          errorMessage: null
+        }
+      };
+    });
+
+    try {
+      const response = await gitClient.fileRead(repoPath, filePath);
+      setTabs((currentTabs) => ({
+        ...currentTabs,
+        [filePath]: {
+          isLoading: false,
+          isSaving: false,
+          markdown: response.contents,
+          errorMessage: null
+        }
+      }));
+    } catch (error) {
+      setTabs((currentTabs) => ({
+        ...currentTabs,
+        [filePath]: {
+          isLoading: false,
+          isSaving: false,
+          markdown: '',
+          errorMessage: `Unable to open ${filePath}: ${summarizeError(error)}`
+        }
+      }));
+    }
+  }, []);
+
+  const seedRepoFiles = useCallback(
+    async (repoPath: string, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
+      const existingFiles = await gitClient.repoFiles(repoPath);
+
+      if (!existingFiles.includes('README.md')) {
+        await gitClient.fileWrite(
+          repoPath,
+          'README.md',
+          `${buildSeedReadme(source, remoteUrl)}\n`,
+          DEFAULT_AUTO_COMMIT_CONFIG
+        );
+      }
+
+      if (!existingFiles.includes('docs/spec.md')) {
+        await gitClient.fileWrite(
+          repoPath,
+          'docs/spec.md',
+          `${buildSeedSpec(source, remoteUrl)}\n`,
+          DEFAULT_AUTO_COMMIT_CONFIG
+        );
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!activeRepo || route.kind !== 'workspace') {
+      setRepoFilesState({
+        isLoading: false,
+        files: [],
+        errorMessage: null
+      });
+      setRepoStatus(null);
+      setTabOrder([]);
+      setTabs({});
+      setLastAction(null);
+      return;
+    }
+
+    setRepoFilesState({
+      isLoading: true,
+      files: [],
+      errorMessage: null
+    });
+    setRepoStatus(null);
+    setTabOrder([]);
+    setTabs({});
+    setLastAction(`Opened ${activeRepo.label}`);
+
+    let cancelled = false;
+
+    Promise.all([gitClient.repoFiles(activeRepo.rootPath), gitClient.repoStatus(activeRepo.rootPath)])
+      .then(([files, status]) => {
+        if (cancelled) {
+          return;
+        }
+
+        setRepoFilesState({
+          isLoading: false,
+          files,
+          errorMessage: null
+        });
+        setRepoStatus(status);
+      })
+      .catch((error) => {
+        if (cancelled) {
+          return;
+        }
+
+        setRepoFilesState({
+          isLoading: false,
+          files: [],
+          errorMessage: summarizeError(error)
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRepo, route.kind]);
+
+  useEffect(() => {
+    if (!activeRepo || route.kind !== 'workspace' || !activeFilePath) {
+      return;
+    }
+
+    setTabOrder((currentTabOrder) =>
+      currentTabOrder.includes(activeFilePath)
+        ? currentTabOrder
+        : [...currentTabOrder, activeFilePath]
+    );
+
+    void loadTab(activeRepo.rootPath, activeFilePath);
+  }, [activeFilePath, activeRepo, loadTab, route.kind]);
+
+  const openWorkspaceRepo = useCallback(
+    (repo: RepoInfo, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
+      const selectedEntry = registerRepo(repo, source, remoteUrl);
+      if (!selectedEntry) {
+        return;
+      }
+
+      navigate(buildWorkspacePath(selectedEntry.id, null));
+    },
+    [navigate, registerRepo]
+  );
+
+  const handleOpenLocalRepo = useCallback(
+    async (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      setWelcomeErrorMessage(null);
+
+      const path = normalizeInputPath(openLocalPath);
+      if (!path) {
+        setWelcomeErrorMessage('Provide a folder path before opening a repository.');
+        return;
+      }
+
+      setWelcomeBusyAction('open-local');
+
+      try {
+        const repo = await gitClient.repoOpen(path);
+        setInitPrompt(null);
+        openWorkspaceRepo(repo, 'local', null);
+      } catch (error) {
+        if (isNonGitError(error)) {
+          setInitPrompt({
+            path,
+            details: summarizeError(error)
+          });
+        } else {
+          setWelcomeErrorMessage(`Unable to open repository: ${summarizeError(error)}`);
+        }
+      } finally {
+        setWelcomeBusyAction(null);
+      }
+    },
+    [openLocalPath, openWorkspaceRepo]
+  );
+
+  const handleInitializeFromPrompt = useCallback(async () => {
+    if (!initPrompt) {
+      return;
+    }
+
+    setWelcomeBusyAction('init-from-dialog');
+    setWelcomeErrorMessage(null);
+
+    try {
+      const repo = await gitClient.repoInit(initPrompt.path);
+      await seedRepoFiles(repo.rootPath, 'managed', null);
+      setInitPrompt(null);
+      openWorkspaceRepo(repo, 'managed', null);
+    } catch (error) {
+      setWelcomeErrorMessage(`Unable to initialize repository: ${summarizeError(error)}`);
+    } finally {
+      setWelcomeBusyAction(null);
+    }
+  }, [initPrompt, openWorkspaceRepo, seedRepoFiles]);
+
+  const handleCloneRepo = useCallback(
+    async (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      setWelcomeErrorMessage(null);
+
+      const remoteUrl = cloneRemoteUrl.trim();
+      const destinationPath = normalizeInputPath(cloneDestinationPath);
+
+      if (!remoteUrl || !destinationPath) {
+        setWelcomeErrorMessage('Provide both remote URL and destination path for clone.');
+        return;
+      }
+
+      setWelcomeBusyAction('clone');
+
+      try {
+        const repo = await gitClient.repoInit(destinationPath);
+        await seedRepoFiles(repo.rootPath, 'clone', remoteUrl);
+        openWorkspaceRepo(repo, 'clone', remoteUrl);
+      } catch (error) {
+        setWelcomeErrorMessage(`Clone setup failed: ${summarizeError(error)}`);
+      } finally {
+        setWelcomeBusyAction(null);
+      }
+    },
+    [cloneDestinationPath, cloneRemoteUrl, openWorkspaceRepo, seedRepoFiles]
+  );
+
+  const handleCreateManagedRepo = useCallback(
+    async (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      setWelcomeErrorMessage(null);
+
+      const path = normalizeInputPath(managedPath);
+      if (!path) {
+        setWelcomeErrorMessage('Provide a destination path for the managed repository.');
+        return;
+      }
+
+      setWelcomeBusyAction('managed');
+
+      try {
+        const repo = await gitClient.repoInit(path);
+        await seedRepoFiles(repo.rootPath, 'managed', null);
+        openWorkspaceRepo(repo, 'managed', null);
+      } catch (error) {
+        setWelcomeErrorMessage(`Managed repository creation failed: ${summarizeError(error)}`);
+      } finally {
+        setWelcomeBusyAction(null);
+      }
+    },
+    [managedPath, openWorkspaceRepo, seedRepoFiles]
+  );
+
+  const handleSelectFile = useCallback(
+    (filePath: string) => {
+      if (!activeRepo) {
+        return;
+      }
+
+      navigate(buildWorkspacePath(activeRepo.id, filePath));
+    },
+    [activeRepo, navigate]
+  );
+
+  const handleSelectTab = useCallback(
+    (filePath: string) => {
+      if (!activeRepo) {
+        return;
+      }
+
+      navigate(buildWorkspacePath(activeRepo.id, filePath));
+    },
+    [activeRepo, navigate]
+  );
+
+  const handleCloseTab = useCallback(
+    (filePath: string) => {
+      if (!activeRepo) {
+        return;
+      }
+
+      setTabs((currentTabs) => {
+        const nextTabs = { ...currentTabs };
+        delete nextTabs[filePath];
+        return nextTabs;
+      });
+
+      setTabOrder((currentTabOrder) => {
+        const nextTabOrder = currentTabOrder.filter((candidate) => candidate !== filePath);
+
+        if (activeFilePath === filePath) {
+          const nextActiveFile = nextTabOrder[nextTabOrder.length - 1] ?? null;
+          navigate(buildWorkspacePath(activeRepo.id, nextActiveFile), true);
+        }
+
+        return nextTabOrder;
+      });
+    },
+    [activeFilePath, activeRepo, navigate]
+  );
+
+  const handleSave = useCallback(
+    async (markdown: string) => {
+      if (!activeRepo || !activeFilePath) {
+        return;
+      }
+
+      const filePath = activeFilePath;
+      setTabs((currentTabs) => {
+        const currentTab = currentTabs[filePath];
+        if (!currentTab) {
+          return currentTabs;
+        }
+
+        return {
+          ...currentTabs,
+          [filePath]: {
+            ...currentTab,
+            isSaving: true,
+            errorMessage: null
+          }
+        };
+      });
+
+      try {
+        const writeResponse = await gitClient.fileWrite(
+          activeRepo.rootPath,
+          filePath,
+          markdown,
+          DEFAULT_AUTO_COMMIT_CONFIG
+        );
+
+        setTabs((currentTabs) => ({
+          ...currentTabs,
+          [filePath]: {
+            isLoading: false,
+            isSaving: false,
+            markdown,
+            errorMessage: null
+          }
+        }));
+
+        setLastAction(`Saved ${writeResponse.path} (${writeResponse.bytesWritten} bytes)`);
+
+        await Promise.all([
+          refreshRepoStatus(activeRepo.rootPath),
+          refreshRepoFiles(activeRepo.rootPath)
+        ]);
+      } catch (error) {
+        setTabs((currentTabs) => {
+          const currentTab = currentTabs[filePath];
+          if (!currentTab) {
+            return currentTabs;
+          }
+
+          return {
+            ...currentTabs,
+            [filePath]: {
+              ...currentTab,
+              isSaving: false,
+              errorMessage: summarizeError(error)
+            }
+          };
+        });
+
+        setLastAction(`Save failed for ${filePath}: ${summarizeError(error)}`);
+      }
+    },
+    [activeFilePath, activeRepo, refreshRepoFiles, refreshRepoStatus]
+  );
+
+  if (route.kind === 'welcome') {
+    return (
+      <main className="welcome-layout">
+        <header className="welcome-header">
+          <h1>Hyperdoc</h1>
+          <p>Open a git repository or create a managed workspace to start editing markdown files.</p>
+        </header>
+
+        <section className="welcome-grid">
+          <form className="welcome-card" onSubmit={handleOpenLocalRepo}>
+            <h2>Open Local Repo</h2>
+            <p>Open an existing git repository from your machine.</p>
+            <label htmlFor="open-local-path">Repository path</label>
+            <input
+              id="open-local-path"
+              type="text"
+              value={openLocalPath}
+              onChange={(event) => setOpenLocalPath(event.target.value)}
+              placeholder="/path/to/repository"
+            />
+            <button type="submit" disabled={welcomeBusyAction !== null}>
+              {welcomeBusyAction === 'open-local' ? 'Opening...' : 'Open repository'}
+            </button>
+          </form>
+
+          <form className="welcome-card" onSubmit={handleCloneRepo}>
+            <h2>Clone Repo</h2>
+            <p>Prepare a local workspace from a remote repository URL.</p>
+            <label htmlFor="clone-remote-url">Remote URL</label>
+            <input
+              id="clone-remote-url"
+              type="text"
+              value={cloneRemoteUrl}
+              onChange={(event) => setCloneRemoteUrl(event.target.value)}
+              placeholder="https://github.com/org/repo.git"
+            />
+            <label htmlFor="clone-destination-path">Destination path</label>
+            <input
+              id="clone-destination-path"
+              type="text"
+              value={cloneDestinationPath}
+              onChange={(event) => setCloneDestinationPath(event.target.value)}
+              placeholder="/path/to/local/clone"
+            />
+            <button type="submit" disabled={welcomeBusyAction !== null}>
+              {welcomeBusyAction === 'clone' ? 'Preparing...' : 'Clone repository'}
+            </button>
+          </form>
+
+          <form className="welcome-card" onSubmit={handleCreateManagedRepo}>
+            <h2>Create Managed Repo</h2>
+            <p>Create a new git repository with starter markdown files.</p>
+            <label htmlFor="managed-path">Destination path</label>
+            <input
+              id="managed-path"
+              type="text"
+              value={managedPath}
+              onChange={(event) => setManagedPath(event.target.value)}
+              placeholder="/path/to/new/repository"
+            />
+            <button type="submit" disabled={welcomeBusyAction !== null}>
+              {welcomeBusyAction === 'managed' ? 'Creating...' : 'Create repository'}
+            </button>
+          </form>
+        </section>
+
+        {welcomeErrorMessage ? <p className="panel-state panel-state-error">{welcomeErrorMessage}</p> : null}
+
+        {initPrompt ? (
+          <section className="dialog-surface" role="dialog" aria-modal="true" aria-label="Initialize repository">
+            <h2>Folder is not a git repository</h2>
+            <p>
+              Hyperdoc can only open git repositories. Initialize <code>{initPrompt.path}</code> to continue.
+            </p>
+            <p className="dialog-details">{initPrompt.details}</p>
+            <div className="dialog-actions">
+              <button type="button" onClick={handleInitializeFromPrompt} disabled={welcomeBusyAction !== null}>
+                {welcomeBusyAction === 'init-from-dialog' ? 'Initializing...' : 'Initialize repository'}
+              </button>
+              <button
+                type="button"
+                className="button-secondary"
+                onClick={() => setInitPrompt(null)}
+                disabled={welcomeBusyAction !== null}
+              >
+                Cancel
+              </button>
+            </div>
+          </section>
+        ) : null}
+      </main>
+    );
+  }
+
+  if (!activeRepo) {
+    return (
+      <main className="welcome-layout">
+        <h1>Repository not found</h1>
+        <p className="panel-state panel-state-error">
+          The requested workspace route does not match a known repository id.
+        </p>
+        <button type="button" onClick={() => navigate('/welcome', true)}>
+          Return to welcome
+        </button>
+      </main>
+    );
+  }
+
+  const activeTab = activeFilePath ? tabs[activeFilePath] ?? null : null;
+
+  const workspaceTabs = tabOrder.map((path) => {
+    const tab = tabs[path];
+    return {
+      path,
+      isActive: activeFilePath === path,
+      isLoading: tab?.isLoading ?? false,
+      hasError: Boolean(tab?.errorMessage)
+    };
+  });
 
   return (
-    <main>
-      <h1>Hyperdoc Editor</h1>
-      <p>Plugins loaded: {pluginHost.list().length}</p>
-      <p>Collab endpoint: {endpoint}</p>
-      <p>Theme: {activeTheme.name}</p>
+    <main className="workspace-layout">
+      <header className="workspace-header">
+        <div>
+          <h1>{activeRepo.label}</h1>
+          <p>{activeRepo.rootPath}</p>
+        </div>
+        <button type="button" className="button-secondary" onClick={() => navigate('/welcome')}>
+          Back to welcome
+        </button>
+      </header>
 
-      <MarkdownEditor
-        markdown={currentMarkdown}
-        saveLabel="Save Markdown"
-        onSave={(markdown) => {
-          setCurrentMarkdown(markdown);
-          setSavedMarkdown(markdown);
-        }}
+      <div className="workspace-content">
+        <SidebarFileTree
+          files={repoFilesState.files}
+          activeFile={activeFilePath}
+          isLoading={repoFilesState.isLoading}
+          errorMessage={repoFilesState.errorMessage}
+          onSelectFile={handleSelectFile}
+        />
+
+        <section className="workspace-main">
+          <TabBar tabs={workspaceTabs} onSelect={handleSelectTab} onClose={handleCloseTab} />
+          <EditorPane
+            filePath={activeFilePath}
+            markdown={activeTab?.markdown ?? ''}
+            isLoading={Boolean(activeFilePath) && (activeTab?.isLoading ?? true)}
+            isSaving={activeTab?.isSaving ?? false}
+            errorMessage={activeTab?.errorMessage ?? null}
+            onSave={handleSave}
+          />
+        </section>
+      </div>
+
+      <StatusBar
+        repoLabel={activeRepo.label}
+        branch={repoStatus?.branch ?? null}
+        detachedHead={repoStatus?.detachedHead ?? false}
+        hasConflicts={repoStatus?.hasConflicts ?? false}
+        changedFiles={repoStatus?.entries.length ?? 0}
+        activeFileState={describeActiveFileState(repoStatus, activeFilePath)}
+        lastAction={lastAction}
       />
-
-      <h2>Last saved markdown</h2>
-      <pre>{savedMarkdown}</pre>
     </main>
   );
 }
