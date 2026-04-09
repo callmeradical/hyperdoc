@@ -9150,3 +9150,185 @@ index e3d4cb885574009be4c11d8e9d0e36205a04a9fc..56b8038c9cd251610ae548ace11c539e
    fullyParallel: false,
    reporter: [['list']]
 
+exec
+/bin/zsh -lc "cd /Users/lars/hyperdoc && git add -A && git commit -m \"chore(ralph): record us-001 run progress\" -m \"Append activity and progress logs for the completed US-001 scaffold run.\\n\\nReference: Run 20260409-142043-1362 iteration 1\" && git show -s --format=\"%h %s\" HEAD" in /Users/lars/hyperdoc
+ succeeded in 0ms:
+[main 108adbd] chore(ralph): record us-001 run progress
+ 3 files changed, 889 insertions(+)
+108adbd chore(ralph): record us-001 run progress
+
+diff --git a/apps/app-shell/package.json b/apps/app-shell/package.json
+index 4358317b8d4b3ecef2d16eda522a9f349fe62ae3..57866102e9f30d6ba26274eb202e520f02be6b38
+--- a/apps/app-shell/package.json
++++ b/apps/app-shell/package.json
+@@ -4,10 +4,10 @@
+   "private": true,
+   "type": "module",
+   "dependencies": {
+-    "@hyperdoc/editor": "workspace:*",
+-    "@hyperdoc/plugin-host": "workspace:*",
+-    "@hyperdoc/sync": "workspace:*",
+-    "@hyperdoc/themes": "workspace:*",
++    "@hyperdoc/editor": "file:../../packages/editor",
++    "@hyperdoc/plugin-host": "file:../../packages/plugin-host",
++    "@hyperdoc/sync": "file:../../packages/sync",
++    "@hyperdoc/themes": "file:../../packages/themes",
+     "@tauri-apps/api": "^2.8.0",
+     "@tiptap/pm": "^2.26.3",
+     "@tiptap/react": "^2.26.3",
+diff --git a/apps/desktop/src-tauri/Cargo.toml b/apps/desktop/src-tauri/Cargo.toml
+index e846adf90f8290d37fbc7328deaf6f1fe048dab8..e9c786eda2cb608aaf2a08d9f8dd033fd269bacc
+--- a/apps/desktop/src-tauri/Cargo.toml
++++ b/apps/desktop/src-tauri/Cargo.toml
+@@ -17,5 +17,5 @@
+ tauri = { version = "2", features = [] }
+ 
+ [features]
+-default = ["custom-protocol"]
++default = []
+ custom-protocol = ["tauri/custom-protocol"]
+diff --git a/apps/desktop/src-tauri/tauri.conf.json b/apps/desktop/src-tauri/tauri.conf.json
+index 4a670f0353d17e436b279fd62e735d006a6dc46b..47900fbaf494d6fe8152e005312044e807912918
+--- a/apps/desktop/src-tauri/tauri.conf.json
++++ b/apps/desktop/src-tauri/tauri.conf.json
+@@ -6,7 +6,7 @@
+   "build": {
+     "beforeDevCommand": "npm run dev:app",
+     "beforeBuildCommand": "npm run build",
+-    "frontendDist": "../app-shell/dist"
++    "frontendDist": "../../app-shell"
+   },
+   "app": {
+     "windows": [
+@@ -23,6 +23,7 @@
+   },
+   "bundle": {
+     "active": true,
+-    "targets": ["dmg", "app", "msi", "nsis"]
++    "targets": ["dmg", "app", "msi", "nsis"],
++    "icon": []
+   }
+ }
+diff --git a/eslint.config.js b/eslint.config.js
+index 529c500dd377c2530a77f9d929ebdf7df448b0d1..5aaf6a4840bce3fec7ab4841f9e02a4379ee9406
+--- a/eslint.config.js
++++ b/eslint.config.js
+@@ -16,6 +16,14 @@
+   },
+   js.configs.recommended,
+   {
++    files: ['scripts/**/*.mjs'],
++    languageOptions: {
++      globals: {
++        ...globals.node
++      }
++    }
++  },
++  {
+     files: ['**/*.{ts,tsx,mts,cts}'],
+     languageOptions: {
+       parser: tsParser,
+diff --git a/playwright.config.ts b/playwright.config.ts
+index e3d4cb885574009be4c11d8e9d0e36205a04a9fc..56b8038c9cd251610ae548ace11c539e01543e9b
+--- a/playwright.config.ts
++++ b/playwright.config.ts
+@@ -2,6 +2,7 @@
+ 
+ export default defineConfig({
+   testDir: './tests/e2e',
++  testMatch: '**/*.e2e.ts',
+   timeout: 30_000,
+   fullyParallel: false,
+   reporter: [['list']]
+
+exec
+/bin/zsh -lc 'cd /Users/lars/hyperdoc && git status --porcelain' in /Users/lars/hyperdoc
+ succeeded in 0ms:
+ M .ralph/runs/run-20260409-142043-1362-iter-1.log
+
+diff --git a/apps/app-shell/package.json b/apps/app-shell/package.json
+index 4358317b8d4b3ecef2d16eda522a9f349fe62ae3..57866102e9f30d6ba26274eb202e520f02be6b38
+--- a/apps/app-shell/package.json
++++ b/apps/app-shell/package.json
+@@ -4,10 +4,10 @@
+   "private": true,
+   "type": "module",
+   "dependencies": {
+-    "@hyperdoc/editor": "workspace:*",
+-    "@hyperdoc/plugin-host": "workspace:*",
+-    "@hyperdoc/sync": "workspace:*",
+-    "@hyperdoc/themes": "workspace:*",
++    "@hyperdoc/editor": "file:../../packages/editor",
++    "@hyperdoc/plugin-host": "file:../../packages/plugin-host",
++    "@hyperdoc/sync": "file:../../packages/sync",
++    "@hyperdoc/themes": "file:../../packages/themes",
+     "@tauri-apps/api": "^2.8.0",
+     "@tiptap/pm": "^2.26.3",
+     "@tiptap/react": "^2.26.3",
+diff --git a/apps/desktop/src-tauri/Cargo.toml b/apps/desktop/src-tauri/Cargo.toml
+index e846adf90f8290d37fbc7328deaf6f1fe048dab8..e9c786eda2cb608aaf2a08d9f8dd033fd269bacc
+--- a/apps/desktop/src-tauri/Cargo.toml
++++ b/apps/desktop/src-tauri/Cargo.toml
+@@ -17,5 +17,5 @@
+ tauri = { version = "2", features = [] }
+ 
+ [features]
+-default = ["custom-protocol"]
++default = []
+ custom-protocol = ["tauri/custom-protocol"]
+diff --git a/apps/desktop/src-tauri/tauri.conf.json b/apps/desktop/src-tauri/tauri.conf.json
+index 4a670f0353d17e436b279fd62e735d006a6dc46b..47900fbaf494d6fe8152e005312044e807912918
+--- a/apps/desktop/src-tauri/tauri.conf.json
++++ b/apps/desktop/src-tauri/tauri.conf.json
+@@ -6,7 +6,7 @@
+   "build": {
+     "beforeDevCommand": "npm run dev:app",
+     "beforeBuildCommand": "npm run build",
+-    "frontendDist": "../app-shell/dist"
++    "frontendDist": "../../app-shell"
+   },
+   "app": {
+     "windows": [
+@@ -23,6 +23,7 @@
+   },
+   "bundle": {
+     "active": true,
+-    "targets": ["dmg", "app", "msi", "nsis"]
++    "targets": ["dmg", "app", "msi", "nsis"],
++    "icon": []
+   }
+ }
+diff --git a/eslint.config.js b/eslint.config.js
+index 529c500dd377c2530a77f9d929ebdf7df448b0d1..5aaf6a4840bce3fec7ab4841f9e02a4379ee9406
+--- a/eslint.config.js
++++ b/eslint.config.js
+@@ -16,6 +16,14 @@
+   },
+   js.configs.recommended,
+   {
++    files: ['scripts/**/*.mjs'],
++    languageOptions: {
++      globals: {
++        ...globals.node
++      }
++    }
++  },
++  {
+     files: ['**/*.{ts,tsx,mts,cts}'],
+     languageOptions: {
+       parser: tsParser,
+diff --git a/playwright.config.ts b/playwright.config.ts
+index e3d4cb885574009be4c11d8e9d0e36205a04a9fc..56b8038c9cd251610ae548ace11c539e01543e9b
+--- a/playwright.config.ts
++++ b/playwright.config.ts
+@@ -2,6 +2,7 @@
+ 
+ export default defineConfig({
+   testDir: './tests/e2e',
++  testMatch: '**/*.e2e.ts',
+   timeout: 30_000,
+   fullyParallel: false,
+   reporter: [['list']]
+
+codex
+I found one moving file (`.ralph/runs/...iter-1.log`) still changing as commands execute, so I’m making one final log-sync commit and checking status in the same shell invocation to ensure the tree is clean at commit boundary.
