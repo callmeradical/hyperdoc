@@ -264,3 +264,54 @@ Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-5.md
   - Useful context
   - Progress updates after commit can dirty run logs immediately; include a follow-up commit to keep the working tree clean.
 ---
+## [2026-04-09 15:37 EDT] - US-006: Implement theme engine with six preset themes
+Thread: 
+Run: 20260409-142043-1362 (iteration 6)
+Run log: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-6.log
+Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-6.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: ab19c87 feat(theme): add runtime preset theme settings
+- Post-commit status: pending progress/log commit
+- Verification:
+  - Command: npm run lint -> PASS
+  - Command: npm run typecheck -> PASS
+  - Command: npm run test:unit -> PASS
+  - Command: npm run test:integration -> PASS
+  - Command: npm run test:e2e -> PASS
+  - Command: cargo test -> PASS
+  - Command: cargo clippy -- -D warnings -> PASS
+  - Command: npm run build -> PASS
+  - Command: npm run build:desktop -> PASS
+  - Command: npm run test:installers -> PASS
+  - Command: timeout 25s env HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev -> PASS (startup verified; timed out intentionally)
+  - Command: dev-browser workflow against http://127.0.0.1:4173/welcome -> PASS (theme preview + persistence verified; screenshot: /Users/lars/.agents/skills/skills/dev-browser/tmp/us006-theme-settings.png)
+- Files changed:
+  - apps/app-shell/src/App.tsx
+  - apps/app-shell/src/styles.css
+  - packages/themes/src/index.ts
+  - packages/themes/src/themes.unit.test.ts
+  - .agents/tasks/prd-hyperdoc-editor.json
+  - .ralph/activity.log
+  - .ralph/errors.log
+  - .ralph/runs/run-20260409-142043-1362-iter-5.log
+  - .ralph/runs/run-20260409-142043-1362-iter-5.md
+  - .ralph/runs/run-20260409-142043-1362-iter-6.log
+  - .ralph/.tmp/prompt-20260409-142043-1362-6.md
+  - .ralph/.tmp/story-20260409-142043-1362-6.json
+  - .ralph/.tmp/story-20260409-142043-1362-6.md
+- What was implemented
+  - Expanded `@hyperdoc/themes` into a six-preset token-driven theme engine and added runtime CSS variable application.
+  - Added fallback handling for invalid/missing theme keys to safe default (`cadmium-light`) with structured warning payloads.
+  - Added OS preference default behavior (`prefers-color-scheme`) and per-repository theme override persistence in app-shell local settings.
+  - Implemented `/repo/:repoId/settings` theme section with live preview state, save override, and reset-to-system actions.
+  - Updated app styles to consume runtime theme tokens for app background, editor surface, and selection highlight colors.
+  - Verified interactive example path: Cadmium Light -> One Dark updates background/editor/selection without full page reload.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Keeping theme state in CSS variables allows route-level UI changes without remounting editor internals.
+  - Gotchas encountered
+  - Browser automation should avoid clicking disabled action buttons; first read enabled state for preview/save flows.
+  - Useful context
+  - App-shell keeps repo-local settings in browser storage today (`hyperdoc.repo-theme-overrides.v1`), keyed by repository id.
+---
