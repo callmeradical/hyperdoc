@@ -765,3 +765,58 @@ Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-14.m
   - Useful context
   - Collaboration save should gate on sync readiness to avoid serializing stale local state before reconnect merges settle.
 ---
+## [2026-04-09 18:29:21 EDT] - US-015: Deliver export, installers, spell check, and platform polish
+Thread: 
+Run: 20260409-142043-1362 (iteration 15)
+Run log: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-15.log
+Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-15.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 805c6a8 feat(us-015): ship export and desktop polish
+- Post-commit status: clean
+- Verification:
+  - Command: `npm run lint` -> PASS
+  - Command: `npm run typecheck` -> PASS
+  - Command: `npm run test:unit` -> PASS
+  - Command: `npm run test:integration` -> PASS
+  - Command: `npm run test:e2e` -> PASS
+  - Command: `cargo test` -> PASS
+  - Command: `cargo clippy -- -D warnings` -> PASS
+  - Command: `npm run build` -> PASS
+  - Command: `npm run build:desktop` -> PASS
+  - Command: `npm run test:installers` -> PASS
+  - Command: `HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev` -> PASS (startup verified, then stopped)
+  - Command: `dev-browser automation` (open workspace, export HTML/PDF, verify progress/completion status, capture screenshot) -> PASS
+- Files changed:
+  - AGENTS.md
+  - README.md
+  - .github/workflows/desktop-release.yml
+  - docs/platform-packaging.md
+  - apps/app-shell/src/App.tsx
+  - apps/app-shell/src/gitClient.ts
+  - apps/app-shell/src/styles.css
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/export_layer.rs
+  - apps/desktop/src-tauri/tauri.conf.json
+  - packages/editor/src/MarkdownEditor.tsx
+  - packages/plugin-code-block/src/index.ts
+  - packages/plugin-code-block/src/plugin-code-block.unit.test.ts
+  - scripts/test-installers.mjs
+  - Cargo.lock
+  - .ralph/activity.log
+  - .ralph/runs/run-20260409-142043-1362-iter-15.log
+- What was implemented
+- Added desktop export infrastructure with a native save destination picker and Rust-backed HTML/PDF output generation, plus frontend export actions with visible progress and completion feedback.
+- Added OS-native spellcheck enablement for prose editor content and explicit spellcheck exclusion for code block node surfaces.
+- Added native desktop menu construction and menu event wiring for export/update actions, multi-window support via dynamic new window creation, and update-check integration command hooks.
+- Updated Tauri bundling metadata for `.md` file associations, installer target coverage (`dmg`/`app` + `msi`/`nsis`), updater artifact generation, and app icons.
+- Added platform packaging docs and a release workflow that builds installers per platform, emits diagnostics on failure, and gates publish readiness on both platforms succeeding.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Separating export rendering/writing logic into a dedicated Rust module (`export_layer`) made command wiring and test coverage straightforward.
+  - Gotchas encountered
+  - Menu event handling in Tauri is global; emitting typed frontend events keeps UI actions in React while preserving native menu behavior.
+  - Useful context
+  - Browser-based export validation in mock mode is reliable for UX confirmation; Rust tests cover artifact-generation correctness for HTML/PDF bytes.
+---

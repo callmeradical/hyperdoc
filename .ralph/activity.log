@@ -111,3 +111,4 @@
 [2026-04-09 18:19:44] US-015 implementation started: desktop export/menu/window/update wiring and app-shell export UX
 [2026-04-09 18:25:04] Completed major US-015 code changes: export commands/UI progress, spellcheck exclusions, menu/window/update hooks, packaging docs/CI workflow
 [2026-04-09 18:29:07] Completed US-015 verification: lint/typecheck/unit/integration/e2e/cargo/build/build-desktop/test-installers and browser UI check
+[2026-04-09 18:29:54] Updated progress.md for US-015 with verification matrix, files changed, and learnings
