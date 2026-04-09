@@ -1,6 +1,7 @@
 # Activity Log
 
 ## Run Summary
+- 2026-04-09 15:10:13 | run=20260409-142043-1362 | iter=4 | mode=build | story=US-004 | duration=957s | status=success
 - 2026-04-09 14:54:14 | run=20260409-142043-1362 | iter=3 | mode=build | story=US-003 | duration=595s | status=success
 - 2026-04-09 14:44:17 | run=20260409-142043-1362 | iter=2 | mode=build | story=US-002 | duration=649s | status=success
 - 2026-04-09 14:33:25 | run=20260409-142043-1362 | iter=1 | mode=build | story=US-001 | duration=762s | status=success
@@ -32,3 +33,8 @@
 [2026-04-09 15:02:24] US-004 major implementation: welcome/workspace routes, shell components, git bridge, repo_files command
 [2026-04-09 15:07:43] US-004 verification complete: quality gates + browser flow passed
 [2026-04-09 15:09:14] US-004 progress entry appended to .ralph/progress.md
+[2026-04-09 15:10:13] ITERATION 4 end (duration=957s)
+[2026-04-09 15:10:15] ITERATION 5 start (mode=build story=US-005)
+[2026-04-09 15:10:37] Run 20260409-142043-1362 iter 5: start US-005 toolbar and keyboard shortcut command system work
+[2026-04-09 15:14:54] Run 20260409-142043-1362 iter 5: implemented editor command system, shortcut dispatcher, toolbar wiring, and command unit tests for US-005
+[2026-04-09 15:20:14] Run 20260409-142043-1362 iter 5: completed verification gates, dev startup check, and browser validation for US-005

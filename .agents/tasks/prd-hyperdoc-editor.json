@@ -245,7 +245,7 @@
     {
       "id": "US-004",
       "title": "Build application shell with welcome flow and workspace routes",
-      "status": "in_progress",
+      "status": "done",
       "dependsOn": [
         "US-002",
         "US-003"
@@ -259,13 +259,13 @@
         "Negative case: opening a non-git folder fails gracefully with dialog explaining requirement and option to initialize repository."
       ],
       "startedAt": "2026-04-09T18:54:16.804480+00:00",
-      "completedAt": null,
-      "updatedAt": "2026-04-09T18:54:16.804693+00:00"
+      "completedAt": "2026-04-09T19:10:13.706036+00:00",
+      "updatedAt": "2026-04-09T19:10:13.705686+00:00"
     },
     {
       "id": "US-005",
       "title": "Add toolbar and keyboard shortcut command system",
-      "status": "open",
+      "status": "in_progress",
       "dependsOn": [
         "US-004"
       ],
@@ -276,7 +276,10 @@
         "Automated tests verify command dispatch and resulting document model changes.",
         "Example case: pressing shortcut for bold around selected text wraps it in strong formatting and updates markdown output.",
         "Negative case: shortcut conflicts with restricted OS-level combos are ignored with non-blocking warning and no editor crash."
-      ]
+      ],
+      "startedAt": "2026-04-09T19:10:15.779851+00:00",
+      "completedAt": null,
+      "updatedAt": "2026-04-09T19:10:15.780027+00:00"
     },
     {
       "id": "US-006",

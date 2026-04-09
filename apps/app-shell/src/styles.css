@@ -299,6 +299,46 @@ p {
   font-weight: 650;
 }
 
+.hyperdoc-editor-shell {
+  display: grid;
+  gap: 0.7rem;
+  align-content: start;
+}
+
+.hyperdoc-editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.hyperdoc-editor-tool {
+  background: #ffffff;
+  color: var(--ink-700);
+  border: 1px solid var(--line-300);
+  border-radius: 0.55rem;
+  padding: 0.42rem 0.68rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.hyperdoc-editor-tool:hover:enabled {
+  background: #f4fbf8;
+}
+
+.hyperdoc-editor-tool-active {
+  border-color: #7dcfbe;
+  background: var(--accent-100);
+  color: var(--ink-900);
+}
+
+.hyperdoc-editor-warning {
+  margin: 0;
+  border-style: solid;
+  border-color: #e8d8a0;
+  background: #fff9e7;
+  color: #8a6c14;
+}
+
 .hyperdoc-editor-content {
   min-height: 280px;
   margin: 0;
