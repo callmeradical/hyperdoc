@@ -31,3 +31,4 @@
 [2026-04-09 14:54:36] Start US-004 iteration 4: application shell, welcome flow, workspace routes
 [2026-04-09 15:02:24] US-004 major implementation: welcome/workspace routes, shell components, git bridge, repo_files command
 [2026-04-09 15:07:43] US-004 verification complete: quality gates + browser flow passed
+[2026-04-09 15:09:14] US-004 progress entry appended to .ralph/progress.md

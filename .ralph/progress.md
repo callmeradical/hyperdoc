@@ -162,3 +162,54 @@ Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-3.md
   - Useful context
   - Git paths resolved via `Repository::discover` can normalize to `/private/...` on macOS temp dirs, so tests should compare canonicalized paths.
 ---
+## [2026-04-09 15:08 EDT] - US-004: Build application shell with welcome flow and workspace routes
+Thread: 
+Run: 20260409-142043-1362 (iteration 4)
+Run log: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-4.log
+Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-4.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: dbd96ef feat(app-shell): build welcome and workspace routes
+- Post-commit status: .ralph/runs/run-20260409-142043-1362-iter-4.log modified after commit capture and progress update
+- Verification:
+  - Command: npm run lint -> PASS
+  - Command: npm run typecheck -> PASS
+  - Command: npm run test:unit -> PASS
+  - Command: npm run test:integration -> PASS
+  - Command: npm run test:e2e -> PASS
+  - Command: cargo test -> PASS
+  - Command: cargo clippy -- -D warnings -> PASS
+  - Command: npm run build -> PASS
+  - Command: npm run build:desktop -> PASS
+  - Command: npm run test:installers -> PASS
+  - Command: HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev -- --host 127.0.0.1 --port 4173 -> PASS (Vite started without runtime/build errors)
+  - Command: Playwright browser flow against http://127.0.0.1:4173/welcome -> PASS (open repo, select docs/spec.md, edit/save, git status updated; screenshot: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-4-workspace.png)
+- Files changed:
+  - apps/app-shell/src/App.tsx
+  - apps/app-shell/src/gitClient.ts
+  - apps/app-shell/src/components/SidebarFileTree.tsx
+  - apps/app-shell/src/components/TabBar.tsx
+  - apps/app-shell/src/components/EditorPane.tsx
+  - apps/app-shell/src/components/StatusBar.tsx
+  - apps/app-shell/src/styles.css
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/git_layer.rs
+  - apps/desktop/src-tauri/tests/git_layer_int.rs
+  - .ralph/activity.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260409-142043-1362-iter-4.log
+- What was implemented
+  - Added route `/welcome` with working actions for opening local repositories, creating managed repositories, and clone-flow scaffolding.
+  - Added graceful non-git folder handling with a dialog that explains git is required and offers repository initialization in place.
+  - Added route parsing/navigation for `/repo/:repoId/file/*` and built workspace shell using `SidebarFileTree`, `TabBar`, `EditorPane`, and `StatusBar` with loading/empty/error handling.
+  - Wired file open/save and status refresh flows from UI into the git command layer through a typed client bridge.
+  - Added `repo_files` Rust command and coverage so workspace file tree can load markdown files from nested repository paths.
+  - Verified the acceptance example in a browser run: welcome -> open repo -> select `docs/spec.md` -> edit -> save -> status indicator updates.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - A lightweight route parser with encoded wildcard file paths is sufficient for desktop shell flows before introducing full router dependencies.
+  - Gotchas encountered
+  - State-updater side effects are not reliable for control flow in React; tab load orchestration must not depend on synchronous updater execution.
+  - Useful context
+  - Browser fallback in the git client keeps app-shell workflows testable in `npm run dev` even when Tauri IPC is unavailable.
+---

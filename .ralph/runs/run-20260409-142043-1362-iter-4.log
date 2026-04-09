@@ -24886,3 +24886,2569 @@ index 7dc784e8a3820b5b62de715a3eae654898df3daa..fb230af5b892e20b86eeb240eaa14d4c
      let (_temp_dir, repo_path, manager) = init_repo();
  
 
+exec
+/bin/zsh -lc "git add -A && git commit -m \"feat(app-shell): build welcome and workspace routes\" -m \"Implement US-004 application shell with:\\n- /welcome flow for open local, clone scaffold, and managed repo creation\\n- /repo/:repoId/file/* workspace route with SidebarFileTree, TabBar, EditorPane, and StatusBar\\n- UI-to-git command wiring for file open/save and status refresh\\n- non-git open failure dialog with initialize-repository option\\n\\nAdd Rust repo_files command and integration coverage for markdown file listing.\\nInclude browser verification screenshot and run artifacts for iteration 4.\"" in /Users/lars/hyperdoc
+ succeeded in 316ms:
+[main dbd96ef] feat(app-shell): build welcome and workspace routes
+ 20 files changed, 30534 insertions(+), 70 deletions(-)
+ create mode 100644 .ralph/.tmp/prompt-20260409-142043-1362-4.md
+ create mode 100644 .ralph/.tmp/story-20260409-142043-1362-4.json
+ create mode 100644 .ralph/.tmp/story-20260409-142043-1362-4.md
+ create mode 100644 .ralph/runs/run-20260409-142043-1362-iter-3.md
+ create mode 100644 .ralph/runs/run-20260409-142043-1362-iter-4-workspace.png
+ create mode 100644 .ralph/runs/run-20260409-142043-1362-iter-4.log
+ create mode 100644 apps/app-shell/src/components/EditorPane.tsx
+ create mode 100644 apps/app-shell/src/components/SidebarFileTree.tsx
+ create mode 100644 apps/app-shell/src/components/StatusBar.tsx
+ create mode 100644 apps/app-shell/src/components/TabBar.tsx
+ create mode 100644 apps/app-shell/src/gitClient.ts
+
+diff --git a/apps/app-shell/src/App.tsx b/apps/app-shell/src/App.tsx
+index 2b048499c608e1ae2f6c29ee26ac919ff2d05977..8c13fd9a126b2f63a304a2283a04afb4294e4be9
+--- a/apps/app-shell/src/App.tsx
++++ b/apps/app-shell/src/App.tsx
+@@ -323,23 +323,17 @@
+ 
+   const registerRepo = useCallback(
+     (repo: RepoInfo, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
+-      let selectedEntry: RepoRegistryEntry | null = null;
+-
+-      setRepoRegistry((entries) => {
+-        const { updatedEntries, selectedEntry: nextEntry } = upsertRepoEntry(
+-          entries,
+-          repo,
+-          source,
+-          remoteUrl
+-        );
+-        selectedEntry = nextEntry;
+-        writeRepoRegistry(updatedEntries);
+-        return updatedEntries;
+-      });
+-
++      const { updatedEntries, selectedEntry } = upsertRepoEntry(
++        repoRegistry,
++        repo,
++        source,
++        remoteUrl
++      );
++      setRepoRegistry(updatedEntries);
++      writeRepoRegistry(updatedEntries);
+       return selectedEntry;
+     },
+-    []
++    [repoRegistry]
+   );
+ 
+   const refreshRepoFiles = useCallback(async (repoPath: string) => {
+@@ -375,15 +369,8 @@
+   }, []);
+ 
+   const loadTab = useCallback(async (repoPath: string, filePath: string) => {
+-    let shouldLoad = false;
+-
+     setTabs((currentTabs) => {
+       const currentTab = currentTabs[filePath];
+-      if (currentTab && (currentTab.isLoading || !currentTab.errorMessage)) {
+-        return currentTabs;
+-      }
+-
+-      shouldLoad = true;
+       return {
+         ...currentTabs,
+         [filePath]: {
+@@ -394,10 +381,6 @@
+         }
+       };
+     });
+-
+-    if (!shouldLoad) {
+-      return;
+-    }
+ 
+     try {
+       const response = await gitClient.fileRead(repoPath, filePath);
+diff --git a/apps/app-shell/src/components/SidebarFileTree.tsx b/apps/app-shell/src/components/SidebarFileTree.tsx
+index 71abcabe73bdd6c8cec1633cd06875087c108966..28e66c230045b01ed4ae932807e7f8614f2d86bc
+--- a/apps/app-shell/src/components/SidebarFileTree.tsx
++++ b/apps/app-shell/src/components/SidebarFileTree.tsx
+@@ -19,7 +19,7 @@
+         <h2>Files</h2>
+       </header>
+ 
+-      {isLoading ? <p className="panel-state">Loading repository files…</p> : null}
++      {isLoading ? <p className="panel-state">Loading repository files...</p> : null}
+       {!isLoading && errorMessage ? <p className="panel-state panel-state-error">{errorMessage}</p> : null}
+       {!isLoading && !errorMessage && files.length === 0 ? (
+         <p className="panel-state">No markdown files yet. Create one to start editing.</p>
+diff --git a/apps/desktop/src-tauri/src/git_layer.rs b/apps/desktop/src-tauri/src/git_layer.rs
+index f80086a08dd50d1938864ab82dfa7fbf2c439003..5dd357040d4fd71ff55c6e1214b8ddb8ac9b1793
+--- a/apps/desktop/src-tauri/src/git_layer.rs
++++ b/apps/desktop/src-tauri/src/git_layer.rs
+@@ -193,6 +193,19 @@
+     repo_info(&repo)
+ }
+ 
++pub fn repo_files(repo_path: &str) -> Result<Vec<String>, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let repo_root = repo_root(&repo)?;
++
++    let mut files = Vec::new();
++    collect_markdown_files(&repo_root, &repo_root, &mut files)?;
++
++    files.sort();
++    files.dedup();
++
++    Ok(files)
++}
++
+ pub fn file_read(repo_path: &str, file_path: &str) -> Result<FileReadResponse, String> {
+     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+     let repo_root = repo_root(&repo)?;
+@@ -554,6 +567,68 @@
+     })
+ }
+ 
++fn collect_markdown_files(
++    repo_root: &Path,
++    current_dir: &Path,
++    files: &mut Vec<String>,
++) -> Result<(), String> {
++    let entries = fs::read_dir(current_dir).map_err(|error| {
++        format!(
++            "Failed to read directory {}: {error}",
++            current_dir.display()
++        )
++    })?;
++
++    for entry_result in entries {
++        let entry = entry_result.map_err(|error| {
++            format!(
++                "Failed to inspect directory entry in {}: {error}",
++                current_dir.display()
++            )
++        })?;
++
++        let path = entry.path();
++        let file_type = entry.file_type().map_err(|error| {
++            format!("Failed to inspect file type for {}: {error}", path.display())
++        })?;
++
++        if file_type.is_dir() {
++            if entry.file_name() == ".git" {
++                continue;
++            }
++
++            collect_markdown_files(repo_root, &path, files)?;
++            continue;
++        }
++
++        if !file_type.is_file() {
++            continue;
++        }
++
++        let is_markdown = path
++            .extension()
++            .and_then(|extension| extension.to_str())
++            .map(|extension| extension.eq_ignore_ascii_case("md"))
++            .unwrap_or(false);
++
++        if !is_markdown {
++            continue;
++        }
++
++        let relative_path = path.strip_prefix(repo_root).map_err(|error| {
++            format!(
++                "Failed to normalize file path {} relative to {}: {error}",
++                path.display(),
++                repo_root.display()
++            )
++        })?;
++
++        files.push(normalize_path_for_display(relative_path));
++    }
++
++    Ok(())
++}
++
+ fn repo_root(repo: &Repository) -> Result<PathBuf, String> {
+     if let Some(path) = repo.workdir() {
+         return Ok(path.to_path_buf());
+diff --git a/apps/desktop/src-tauri/src/lib.rs b/apps/desktop/src-tauri/src/lib.rs
+index 67e552a5f4e86cdf33c588bc00e6690fae5f837b..36502a2ecbb5e05cff57700f4fd3cb3689af31a8
+--- a/apps/desktop/src-tauri/src/lib.rs
++++ b/apps/desktop/src-tauri/src/lib.rs
+@@ -21,6 +21,11 @@
+ }
+ 
+ #[tauri::command]
++fn repo_files(repo_path: String) -> Result<Vec<String>, String> {
++    git_layer::repo_files(&repo_path)
++}
++
++#[tauri::command]
+ fn file_read(repo_path: String, file_path: String) -> Result<git_layer::FileReadResponse, String> {
+     git_layer::file_read(&repo_path, &file_path)
+ }
+@@ -67,6 +72,7 @@
+             healthcheck,
+             repo_init,
+             repo_open,
++            repo_files,
+             file_read,
+             file_write,
+             repo_status,
+diff --git a/apps/desktop/src-tauri/tests/git_layer_int.rs b/apps/desktop/src-tauri/tests/git_layer_int.rs
+index 7dc784e8a3820b5b62de715a3eae654898df3daa..fb230af5b892e20b86eeb240eaa14d4cf0327d16
+--- a/apps/desktop/src-tauri/tests/git_layer_int.rs
++++ b/apps/desktop/src-tauri/tests/git_layer_int.rs
+@@ -1,7 +1,7 @@
+ use git2::Repository;
+ use hyperdoc_desktop_lib::git_layer::{
+-    file_write, repo_commit, repo_init, repo_log, repo_open, repo_status, AutoCommitConfig,
+-    AutoCommitManager, AutoCommitOutcome,
++    file_write, repo_commit, repo_files, repo_init, repo_log, repo_open, repo_status,
++    AutoCommitConfig, AutoCommitManager, AutoCommitOutcome,
+ };
+ use std::fs;
+ use std::path::Path;
+@@ -137,6 +137,41 @@
+ }
+ 
+ #[test]
++fn repo_files_lists_markdown_files_from_nested_directories() {
++    let (_temp_dir, repo_path, manager) = init_repo();
++
++    file_write(
++        &repo_path,
++        "README.md",
++        "# Root doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write README");
++
++    file_write(
++        &repo_path,
++        "docs/spec.md",
++        "# Nested doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write nested markdown");
++
++    file_write(
++        &repo_path,
++        "docs/notes.txt",
++        "not markdown\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write non-markdown file");
++
++    let files = repo_files(&repo_path).expect("list repository files");
++    assert_eq!(files, vec![String::from("README.md"), String::from("docs/spec.md")]);
++}
++
++#[test]
+ fn save_debounce_creates_exactly_one_auto_commit_with_latest_content() {
+     let (_temp_dir, repo_path, manager) = init_repo();
+ 
+
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/lars/hyperdoc
+ succeeded in 0ms:
+ M .ralph/runs/run-20260409-142043-1362-iter-4.log
+
+diff --git a/apps/app-shell/src/App.tsx b/apps/app-shell/src/App.tsx
+index 2b048499c608e1ae2f6c29ee26ac919ff2d05977..8c13fd9a126b2f63a304a2283a04afb4294e4be9
+--- a/apps/app-shell/src/App.tsx
++++ b/apps/app-shell/src/App.tsx
+@@ -323,23 +323,17 @@
+ 
+   const registerRepo = useCallback(
+     (repo: RepoInfo, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
+-      let selectedEntry: RepoRegistryEntry | null = null;
+-
+-      setRepoRegistry((entries) => {
+-        const { updatedEntries, selectedEntry: nextEntry } = upsertRepoEntry(
+-          entries,
+-          repo,
+-          source,
+-          remoteUrl
+-        );
+-        selectedEntry = nextEntry;
+-        writeRepoRegistry(updatedEntries);
+-        return updatedEntries;
+-      });
+-
++      const { updatedEntries, selectedEntry } = upsertRepoEntry(
++        repoRegistry,
++        repo,
++        source,
++        remoteUrl
++      );
++      setRepoRegistry(updatedEntries);
++      writeRepoRegistry(updatedEntries);
+       return selectedEntry;
+     },
+-    []
++    [repoRegistry]
+   );
+ 
+   const refreshRepoFiles = useCallback(async (repoPath: string) => {
+@@ -375,15 +369,8 @@
+   }, []);
+ 
+   const loadTab = useCallback(async (repoPath: string, filePath: string) => {
+-    let shouldLoad = false;
+-
+     setTabs((currentTabs) => {
+       const currentTab = currentTabs[filePath];
+-      if (currentTab && (currentTab.isLoading || !currentTab.errorMessage)) {
+-        return currentTabs;
+-      }
+-
+-      shouldLoad = true;
+       return {
+         ...currentTabs,
+         [filePath]: {
+@@ -394,10 +381,6 @@
+         }
+       };
+     });
+-
+-    if (!shouldLoad) {
+-      return;
+-    }
+ 
+     try {
+       const response = await gitClient.fileRead(repoPath, filePath);
+diff --git a/apps/app-shell/src/components/SidebarFileTree.tsx b/apps/app-shell/src/components/SidebarFileTree.tsx
+index 71abcabe73bdd6c8cec1633cd06875087c108966..28e66c230045b01ed4ae932807e7f8614f2d86bc
+--- a/apps/app-shell/src/components/SidebarFileTree.tsx
++++ b/apps/app-shell/src/components/SidebarFileTree.tsx
+@@ -19,7 +19,7 @@
+         <h2>Files</h2>
+       </header>
+ 
+-      {isLoading ? <p className="panel-state">Loading repository files…</p> : null}
++      {isLoading ? <p className="panel-state">Loading repository files...</p> : null}
+       {!isLoading && errorMessage ? <p className="panel-state panel-state-error">{errorMessage}</p> : null}
+       {!isLoading && !errorMessage && files.length === 0 ? (
+         <p className="panel-state">No markdown files yet. Create one to start editing.</p>
+diff --git a/apps/desktop/src-tauri/src/git_layer.rs b/apps/desktop/src-tauri/src/git_layer.rs
+index f80086a08dd50d1938864ab82dfa7fbf2c439003..5dd357040d4fd71ff55c6e1214b8ddb8ac9b1793
+--- a/apps/desktop/src-tauri/src/git_layer.rs
++++ b/apps/desktop/src-tauri/src/git_layer.rs
+@@ -193,6 +193,19 @@
+     repo_info(&repo)
+ }
+ 
++pub fn repo_files(repo_path: &str) -> Result<Vec<String>, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let repo_root = repo_root(&repo)?;
++
++    let mut files = Vec::new();
++    collect_markdown_files(&repo_root, &repo_root, &mut files)?;
++
++    files.sort();
++    files.dedup();
++
++    Ok(files)
++}
++
+ pub fn file_read(repo_path: &str, file_path: &str) -> Result<FileReadResponse, String> {
+     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+     let repo_root = repo_root(&repo)?;
+@@ -554,6 +567,68 @@
+     })
+ }
+ 
++fn collect_markdown_files(
++    repo_root: &Path,
++    current_dir: &Path,
++    files: &mut Vec<String>,
++) -> Result<(), String> {
++    let entries = fs::read_dir(current_dir).map_err(|error| {
++        format!(
++            "Failed to read directory {}: {error}",
++            current_dir.display()
++        )
++    })?;
++
++    for entry_result in entries {
++        let entry = entry_result.map_err(|error| {
++            format!(
++                "Failed to inspect directory entry in {}: {error}",
++                current_dir.display()
++            )
++        })?;
++
++        let path = entry.path();
++        let file_type = entry.file_type().map_err(|error| {
++            format!("Failed to inspect file type for {}: {error}", path.display())
++        })?;
++
++        if file_type.is_dir() {
++            if entry.file_name() == ".git" {
++                continue;
++            }
++
++            collect_markdown_files(repo_root, &path, files)?;
++            continue;
++        }
++
++        if !file_type.is_file() {
++            continue;
++        }
++
++        let is_markdown = path
++            .extension()
++            .and_then(|extension| extension.to_str())
++            .map(|extension| extension.eq_ignore_ascii_case("md"))
++            .unwrap_or(false);
++
++        if !is_markdown {
++            continue;
++        }
++
++        let relative_path = path.strip_prefix(repo_root).map_err(|error| {
++            format!(
++                "Failed to normalize file path {} relative to {}: {error}",
++                path.display(),
++                repo_root.display()
++            )
++        })?;
++
++        files.push(normalize_path_for_display(relative_path));
++    }
++
++    Ok(())
++}
++
+ fn repo_root(repo: &Repository) -> Result<PathBuf, String> {
+     if let Some(path) = repo.workdir() {
+         return Ok(path.to_path_buf());
+diff --git a/apps/desktop/src-tauri/src/lib.rs b/apps/desktop/src-tauri/src/lib.rs
+index 67e552a5f4e86cdf33c588bc00e6690fae5f837b..36502a2ecbb5e05cff57700f4fd3cb3689af31a8
+--- a/apps/desktop/src-tauri/src/lib.rs
++++ b/apps/desktop/src-tauri/src/lib.rs
+@@ -21,6 +21,11 @@
+ }
+ 
+ #[tauri::command]
++fn repo_files(repo_path: String) -> Result<Vec<String>, String> {
++    git_layer::repo_files(&repo_path)
++}
++
++#[tauri::command]
+ fn file_read(repo_path: String, file_path: String) -> Result<git_layer::FileReadResponse, String> {
+     git_layer::file_read(&repo_path, &file_path)
+ }
+@@ -67,6 +72,7 @@
+             healthcheck,
+             repo_init,
+             repo_open,
++            repo_files,
+             file_read,
+             file_write,
+             repo_status,
+diff --git a/apps/desktop/src-tauri/tests/git_layer_int.rs b/apps/desktop/src-tauri/tests/git_layer_int.rs
+index 7dc784e8a3820b5b62de715a3eae654898df3daa..fb230af5b892e20b86eeb240eaa14d4cf0327d16
+--- a/apps/desktop/src-tauri/tests/git_layer_int.rs
++++ b/apps/desktop/src-tauri/tests/git_layer_int.rs
+@@ -1,7 +1,7 @@
+ use git2::Repository;
+ use hyperdoc_desktop_lib::git_layer::{
+-    file_write, repo_commit, repo_init, repo_log, repo_open, repo_status, AutoCommitConfig,
+-    AutoCommitManager, AutoCommitOutcome,
++    file_write, repo_commit, repo_files, repo_init, repo_log, repo_open, repo_status,
++    AutoCommitConfig, AutoCommitManager, AutoCommitOutcome,
+ };
+ use std::fs;
+ use std::path::Path;
+@@ -137,6 +137,41 @@
+ }
+ 
+ #[test]
++fn repo_files_lists_markdown_files_from_nested_directories() {
++    let (_temp_dir, repo_path, manager) = init_repo();
++
++    file_write(
++        &repo_path,
++        "README.md",
++        "# Root doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write README");
++
++    file_write(
++        &repo_path,
++        "docs/spec.md",
++        "# Nested doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write nested markdown");
++
++    file_write(
++        &repo_path,
++        "docs/notes.txt",
++        "not markdown\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write non-markdown file");
++
++    let files = repo_files(&repo_path).expect("list repository files");
++    assert_eq!(files, vec![String::from("README.md"), String::from("docs/spec.md")]);
++}
++
++#[test]
+ fn save_debounce_creates_exactly_one_auto_commit_with_latest_content() {
+     let (_temp_dir, repo_path, manager) = init_repo();
+ 
+
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/lars/hyperdoc
+ succeeded in 0ms:
+dbd96ef feat(app-shell): build welcome and workspace routes
+
+diff --git a/apps/app-shell/src/App.tsx b/apps/app-shell/src/App.tsx
+index 2b048499c608e1ae2f6c29ee26ac919ff2d05977..8c13fd9a126b2f63a304a2283a04afb4294e4be9
+--- a/apps/app-shell/src/App.tsx
++++ b/apps/app-shell/src/App.tsx
+@@ -323,23 +323,17 @@
+ 
+   const registerRepo = useCallback(
+     (repo: RepoInfo, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
+-      let selectedEntry: RepoRegistryEntry | null = null;
+-
+-      setRepoRegistry((entries) => {
+-        const { updatedEntries, selectedEntry: nextEntry } = upsertRepoEntry(
+-          entries,
+-          repo,
+-          source,
+-          remoteUrl
+-        );
+-        selectedEntry = nextEntry;
+-        writeRepoRegistry(updatedEntries);
+-        return updatedEntries;
+-      });
+-
++      const { updatedEntries, selectedEntry } = upsertRepoEntry(
++        repoRegistry,
++        repo,
++        source,
++        remoteUrl
++      );
++      setRepoRegistry(updatedEntries);
++      writeRepoRegistry(updatedEntries);
+       return selectedEntry;
+     },
+-    []
++    [repoRegistry]
+   );
+ 
+   const refreshRepoFiles = useCallback(async (repoPath: string) => {
+@@ -375,15 +369,8 @@
+   }, []);
+ 
+   const loadTab = useCallback(async (repoPath: string, filePath: string) => {
+-    let shouldLoad = false;
+-
+     setTabs((currentTabs) => {
+       const currentTab = currentTabs[filePath];
+-      if (currentTab && (currentTab.isLoading || !currentTab.errorMessage)) {
+-        return currentTabs;
+-      }
+-
+-      shouldLoad = true;
+       return {
+         ...currentTabs,
+         [filePath]: {
+@@ -394,10 +381,6 @@
+         }
+       };
+     });
+-
+-    if (!shouldLoad) {
+-      return;
+-    }
+ 
+     try {
+       const response = await gitClient.fileRead(repoPath, filePath);
+diff --git a/apps/app-shell/src/components/SidebarFileTree.tsx b/apps/app-shell/src/components/SidebarFileTree.tsx
+index 71abcabe73bdd6c8cec1633cd06875087c108966..28e66c230045b01ed4ae932807e7f8614f2d86bc
+--- a/apps/app-shell/src/components/SidebarFileTree.tsx
++++ b/apps/app-shell/src/components/SidebarFileTree.tsx
+@@ -19,7 +19,7 @@
+         <h2>Files</h2>
+       </header>
+ 
+-      {isLoading ? <p className="panel-state">Loading repository files…</p> : null}
++      {isLoading ? <p className="panel-state">Loading repository files...</p> : null}
+       {!isLoading && errorMessage ? <p className="panel-state panel-state-error">{errorMessage}</p> : null}
+       {!isLoading && !errorMessage && files.length === 0 ? (
+         <p className="panel-state">No markdown files yet. Create one to start editing.</p>
+diff --git a/apps/desktop/src-tauri/src/git_layer.rs b/apps/desktop/src-tauri/src/git_layer.rs
+index f80086a08dd50d1938864ab82dfa7fbf2c439003..5dd357040d4fd71ff55c6e1214b8ddb8ac9b1793
+--- a/apps/desktop/src-tauri/src/git_layer.rs
++++ b/apps/desktop/src-tauri/src/git_layer.rs
+@@ -193,6 +193,19 @@
+     repo_info(&repo)
+ }
+ 
++pub fn repo_files(repo_path: &str) -> Result<Vec<String>, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let repo_root = repo_root(&repo)?;
++
++    let mut files = Vec::new();
++    collect_markdown_files(&repo_root, &repo_root, &mut files)?;
++
++    files.sort();
++    files.dedup();
++
++    Ok(files)
++}
++
+ pub fn file_read(repo_path: &str, file_path: &str) -> Result<FileReadResponse, String> {
+     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+     let repo_root = repo_root(&repo)?;
+@@ -554,6 +567,68 @@
+     })
+ }
+ 
++fn collect_markdown_files(
++    repo_root: &Path,
++    current_dir: &Path,
++    files: &mut Vec<String>,
++) -> Result<(), String> {
++    let entries = fs::read_dir(current_dir).map_err(|error| {
++        format!(
++            "Failed to read directory {}: {error}",
++            current_dir.display()
++        )
++    })?;
++
++    for entry_result in entries {
++        let entry = entry_result.map_err(|error| {
++            format!(
++                "Failed to inspect directory entry in {}: {error}",
++                current_dir.display()
++            )
++        })?;
++
++        let path = entry.path();
++        let file_type = entry.file_type().map_err(|error| {
++            format!("Failed to inspect file type for {}: {error}", path.display())
++        })?;
++
++        if file_type.is_dir() {
++            if entry.file_name() == ".git" {
++                continue;
++            }
++
++            collect_markdown_files(repo_root, &path, files)?;
++            continue;
++        }
++
++        if !file_type.is_file() {
++            continue;
++        }
++
++        let is_markdown = path
++            .extension()
++            .and_then(|extension| extension.to_str())
++            .map(|extension| extension.eq_ignore_ascii_case("md"))
++            .unwrap_or(false);
++
++        if !is_markdown {
++            continue;
++        }
++
++        let relative_path = path.strip_prefix(repo_root).map_err(|error| {
++            format!(
++                "Failed to normalize file path {} relative to {}: {error}",
++                path.display(),
++                repo_root.display()
++            )
++        })?;
++
++        files.push(normalize_path_for_display(relative_path));
++    }
++
++    Ok(())
++}
++
+ fn repo_root(repo: &Repository) -> Result<PathBuf, String> {
+     if let Some(path) = repo.workdir() {
+         return Ok(path.to_path_buf());
+diff --git a/apps/desktop/src-tauri/src/lib.rs b/apps/desktop/src-tauri/src/lib.rs
+index 67e552a5f4e86cdf33c588bc00e6690fae5f837b..36502a2ecbb5e05cff57700f4fd3cb3689af31a8
+--- a/apps/desktop/src-tauri/src/lib.rs
++++ b/apps/desktop/src-tauri/src/lib.rs
+@@ -21,6 +21,11 @@
+ }
+ 
+ #[tauri::command]
++fn repo_files(repo_path: String) -> Result<Vec<String>, String> {
++    git_layer::repo_files(&repo_path)
++}
++
++#[tauri::command]
+ fn file_read(repo_path: String, file_path: String) -> Result<git_layer::FileReadResponse, String> {
+     git_layer::file_read(&repo_path, &file_path)
+ }
+@@ -67,6 +72,7 @@
+             healthcheck,
+             repo_init,
+             repo_open,
++            repo_files,
+             file_read,
+             file_write,
+             repo_status,
+diff --git a/apps/desktop/src-tauri/tests/git_layer_int.rs b/apps/desktop/src-tauri/tests/git_layer_int.rs
+index 7dc784e8a3820b5b62de715a3eae654898df3daa..fb230af5b892e20b86eeb240eaa14d4cf0327d16
+--- a/apps/desktop/src-tauri/tests/git_layer_int.rs
++++ b/apps/desktop/src-tauri/tests/git_layer_int.rs
+@@ -1,7 +1,7 @@
+ use git2::Repository;
+ use hyperdoc_desktop_lib::git_layer::{
+-    file_write, repo_commit, repo_init, repo_log, repo_open, repo_status, AutoCommitConfig,
+-    AutoCommitManager, AutoCommitOutcome,
++    file_write, repo_commit, repo_files, repo_init, repo_log, repo_open, repo_status,
++    AutoCommitConfig, AutoCommitManager, AutoCommitOutcome,
+ };
+ use std::fs;
+ use std::path::Path;
+@@ -137,6 +137,41 @@
+ }
+ 
+ #[test]
++fn repo_files_lists_markdown_files_from_nested_directories() {
++    let (_temp_dir, repo_path, manager) = init_repo();
++
++    file_write(
++        &repo_path,
++        "README.md",
++        "# Root doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write README");
++
++    file_write(
++        &repo_path,
++        "docs/spec.md",
++        "# Nested doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write nested markdown");
++
++    file_write(
++        &repo_path,
++        "docs/notes.txt",
++        "not markdown\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write non-markdown file");
++
++    let files = repo_files(&repo_path).expect("list repository files");
++    assert_eq!(files, vec![String::from("README.md"), String::from("docs/spec.md")]);
++}
++
++#[test]
+ fn save_debounce_creates_exactly_one_auto_commit_with_latest_content() {
+     let (_temp_dir, repo_path, manager) = init_repo();
+ 
+
+exec
+/bin/zsh -lc 'tail -n 120 .ralph/progress.md' in /Users/lars/hyperdoc
+ succeeded in 0ms:
+  - apps/app-shell/*
+  - packages/editor/*
+  - packages/plugin-host/*
+  - packages/sync/*
+  - packages/themes/*
+  - apps/desktop/src-tauri/*
+  - tests/e2e/scaffold.e2e.ts
+  - .ralph/activity.log
+  - .ralph/progress.md
+- What was implemented
+  - Scaffolded npm workspaces for app shell, editor module, plugin host, sync module, themes module, and desktop package.
+  - Added Rust Tauri backend crate and workspace wiring, including minimal command surface and tests.
+  - Added documented baseline dependency install commands for React/TipTap/Tauri API plus TypeScript/Vite/Vitest/Playwright dev tooling.
+  - Implemented quality-gate scripts so all top-level commands resolve and pass.
+  - Implemented startup preflight checks that fail with actionable errors when required env/toolchain constraints are missing.
+  - Verified browser-rendered app shell via dev-browser automation.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Keep frontendDist and icon assets valid for `tauri::generate_context!` so cargo gates can run before packaging.
+  - Gotchas encountered
+  - `workspace:*` dependency spec caused install issues in this environment; explicit local `file:` workspace links were reliable.
+  - Useful context
+  - `npm run test:e2e --list` provides a fast scaffold-level e2e gate without requiring full browser test execution.
+---
+## [2026-04-09 14:43 EDT] - US-002: Implement core markdown WYSIWYG editor with roundtrip fidelity
+Thread: 
+Run: 20260409-142043-1362 (iteration 2)
+Run log: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-2.log
+Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-2.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: fb478ed feat(editor): implement markdown WYSIWYG roundtrip
+- Post-commit status: .ralph/runs/run-20260409-142043-1362-iter-2.log modified after verification
+- Verification:
+  - Command: npm run lint -> PASS
+  - Command: npm run typecheck -> PASS
+  - Command: npm run test:unit -> PASS
+  - Command: npm run test:integration -> PASS
+  - Command: npm run test:e2e -> PASS
+  - Command: cargo test -> PASS
+  - Command: cargo clippy -- -D warnings -> PASS
+  - Command: npm run build -> PASS
+  - Command: npm run build:desktop -> PASS
+  - Command: npm run test:installers -> PASS
+  - Command: HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev -> PASS (Vite started without runtime/build errors)
+  - Command: dev-browser skill check against http://localhost:5173 -> PASS (editor rendered, save worked, screenshot at /Users/lars/.agents/skills/skills/dev-browser/tmp/us-002-editor.png)
+- Files changed:
+  - apps/app-shell/src/App.tsx
+  - apps/app-shell/src/styles.css
+  - package.json
+  - package-lock.json
+  - packages/editor/package.json
+  - packages/editor/src/index.ts
+  - packages/editor/src/extensions.ts
+  - packages/editor/src/markdown.ts
+  - packages/editor/src/MarkdownEditor.tsx
+  - packages/editor/src/editor.unit.test.ts
+  - packages/editor/src/markdown-roundtrip.int.test.ts
+  - packages/editor/src/fixtures/core-roundtrip.md
+  - packages/editor/src/fixtures/unsupported-footnote.md
+  - packages/editor/src/turndown-plugin-gfm.d.ts
+  - .ralph/activity.log
+  - .ralph/progress.md
+- What was implemented
+  - Replaced placeholder editor package with a TipTap-based core markdown configuration that supports headings, emphasis, links, lists, blockquotes, code, images, and tables.
+  - Added markdown conversion utilities and roundtrip API (`markdownToEditorState`, `editorStateToMarkdown`) plus unsupported-footnote fallback that preserves source text.
+  - Exposed `MarkdownEditor` component API that loads markdown input and emits markdown on save.
+  - Added fixture-driven integration tests for supported roundtrip semantics and unsupported syntax preservation, plus schema-level unit coverage for required nodes/marks.
+  - Wired the app shell to render the editor and display last-saved markdown for manual/browser verification.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Table HTML emitted by TipTap includes `<colgroup>`; stripping it before Turndown conversion keeps markdown table serialization stable.
+  - Gotchas encountered
+  - Comparison by rendered HTML is too strict for semantically equivalent list/blockquote variants; comparing editor-state roundtrip is more reliable.
+  - Useful context
+  - TipTap + Turndown conversion works for US-002 essentials, but language-tagged fenced code blocks are normalized to unlabeled fences with current extension stack.
+---
+## [2026-04-09 14:53 EDT] - US-003: Deliver Rust git command layer and debounced auto-commit
+Thread: 
+Run: 20260409-142043-1362 (iteration 3)
+Run log: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-3.log
+Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-3.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 79c99a1 feat(git-layer): add debounced native git commands
+- Post-commit status: .ralph/runs/run-20260409-142043-1362-iter-3.log modified after commit capture
+- Verification:
+  - Command: npm run lint -> PASS
+  - Command: npm run typecheck -> PASS
+  - Command: npm run test:unit -> PASS
+  - Command: npm run test:integration -> PASS
+  - Command: npm run test:e2e -> PASS
+  - Command: cargo test -> PASS
+  - Command: cargo clippy -- -D warnings -> PASS
+  - Command: npm run build -> PASS
+  - Command: npm run build:desktop -> PASS
+  - Command: npm run test:installers -> PASS
+  - Command: HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev -- --host 127.0.0.1 --port 4173 -> PASS (Vite started cleanly)
+  - Command: cargo test -p hyperdoc-desktop -> PASS
+- Files changed:
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/git_layer.rs
+  - apps/desktop/src-tauri/tests/git_layer_int.rs
+  - Cargo.lock
+  - .ralph/activity.log
+  - .ralph/progress.md
+- What was implemented
+  - Added git2-backed Tauri command surface for repository init/open, file read/write, status, commit, and log responses.
+  - Implemented debounced auto-commit scheduling on file-save writes with configurable debounce interval and commit message template tokens (`{{file_path}}`, `{{timestamp}}`).
+  - Added auto-commit safety blockers with explicit remediation messaging for detached HEAD state, conflicted index state, and merge conflict markers in saved content.
+  - Added Rust integration tests against temporary repositories for init/status/commit/log flows, debounced single-commit save behavior, and blocked auto-commit negative cases.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Keeping backend logic in a reusable Rust service module makes Tauri command wrappers thin and straightforward to integration test.
+  - Gotchas encountered
+  - Rust 2021 in this repo does not support `if let`-chains used by newer editions; use nested `if let` instead.
+  - Useful context
+  - Git paths resolved via `Repository::discover` can normalize to `/private/...` on macOS temp dirs, so tests should compare canonicalized paths.
+---
+
+diff --git a/apps/app-shell/src/App.tsx b/apps/app-shell/src/App.tsx
+index 2b048499c608e1ae2f6c29ee26ac919ff2d05977..8c13fd9a126b2f63a304a2283a04afb4294e4be9
+--- a/apps/app-shell/src/App.tsx
++++ b/apps/app-shell/src/App.tsx
+@@ -323,23 +323,17 @@
+ 
+   const registerRepo = useCallback(
+     (repo: RepoInfo, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
+-      let selectedEntry: RepoRegistryEntry | null = null;
+-
+-      setRepoRegistry((entries) => {
+-        const { updatedEntries, selectedEntry: nextEntry } = upsertRepoEntry(
+-          entries,
+-          repo,
+-          source,
+-          remoteUrl
+-        );
+-        selectedEntry = nextEntry;
+-        writeRepoRegistry(updatedEntries);
+-        return updatedEntries;
+-      });
+-
++      const { updatedEntries, selectedEntry } = upsertRepoEntry(
++        repoRegistry,
++        repo,
++        source,
++        remoteUrl
++      );
++      setRepoRegistry(updatedEntries);
++      writeRepoRegistry(updatedEntries);
+       return selectedEntry;
+     },
+-    []
++    [repoRegistry]
+   );
+ 
+   const refreshRepoFiles = useCallback(async (repoPath: string) => {
+@@ -375,15 +369,8 @@
+   }, []);
+ 
+   const loadTab = useCallback(async (repoPath: string, filePath: string) => {
+-    let shouldLoad = false;
+-
+     setTabs((currentTabs) => {
+       const currentTab = currentTabs[filePath];
+-      if (currentTab && (currentTab.isLoading || !currentTab.errorMessage)) {
+-        return currentTabs;
+-      }
+-
+-      shouldLoad = true;
+       return {
+         ...currentTabs,
+         [filePath]: {
+@@ -394,10 +381,6 @@
+         }
+       };
+     });
+-
+-    if (!shouldLoad) {
+-      return;
+-    }
+ 
+     try {
+       const response = await gitClient.fileRead(repoPath, filePath);
+diff --git a/apps/app-shell/src/components/SidebarFileTree.tsx b/apps/app-shell/src/components/SidebarFileTree.tsx
+index 71abcabe73bdd6c8cec1633cd06875087c108966..28e66c230045b01ed4ae932807e7f8614f2d86bc
+--- a/apps/app-shell/src/components/SidebarFileTree.tsx
++++ b/apps/app-shell/src/components/SidebarFileTree.tsx
+@@ -19,7 +19,7 @@
+         <h2>Files</h2>
+       </header>
+ 
+-      {isLoading ? <p className="panel-state">Loading repository files…</p> : null}
++      {isLoading ? <p className="panel-state">Loading repository files...</p> : null}
+       {!isLoading && errorMessage ? <p className="panel-state panel-state-error">{errorMessage}</p> : null}
+       {!isLoading && !errorMessage && files.length === 0 ? (
+         <p className="panel-state">No markdown files yet. Create one to start editing.</p>
+diff --git a/apps/desktop/src-tauri/src/git_layer.rs b/apps/desktop/src-tauri/src/git_layer.rs
+index f80086a08dd50d1938864ab82dfa7fbf2c439003..5dd357040d4fd71ff55c6e1214b8ddb8ac9b1793
+--- a/apps/desktop/src-tauri/src/git_layer.rs
++++ b/apps/desktop/src-tauri/src/git_layer.rs
+@@ -193,6 +193,19 @@
+     repo_info(&repo)
+ }
+ 
++pub fn repo_files(repo_path: &str) -> Result<Vec<String>, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let repo_root = repo_root(&repo)?;
++
++    let mut files = Vec::new();
++    collect_markdown_files(&repo_root, &repo_root, &mut files)?;
++
++    files.sort();
++    files.dedup();
++
++    Ok(files)
++}
++
+ pub fn file_read(repo_path: &str, file_path: &str) -> Result<FileReadResponse, String> {
+     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+     let repo_root = repo_root(&repo)?;
+@@ -554,6 +567,68 @@
+     })
+ }
+ 
++fn collect_markdown_files(
++    repo_root: &Path,
++    current_dir: &Path,
++    files: &mut Vec<String>,
++) -> Result<(), String> {
++    let entries = fs::read_dir(current_dir).map_err(|error| {
++        format!(
++            "Failed to read directory {}: {error}",
++            current_dir.display()
++        )
++    })?;
++
++    for entry_result in entries {
++        let entry = entry_result.map_err(|error| {
++            format!(
++                "Failed to inspect directory entry in {}: {error}",
++                current_dir.display()
++            )
++        })?;
++
++        let path = entry.path();
++        let file_type = entry.file_type().map_err(|error| {
++            format!("Failed to inspect file type for {}: {error}", path.display())
++        })?;
++
++        if file_type.is_dir() {
++            if entry.file_name() == ".git" {
++                continue;
++            }
++
++            collect_markdown_files(repo_root, &path, files)?;
++            continue;
++        }
++
++        if !file_type.is_file() {
++            continue;
++        }
++
++        let is_markdown = path
++            .extension()
++            .and_then(|extension| extension.to_str())
++            .map(|extension| extension.eq_ignore_ascii_case("md"))
++            .unwrap_or(false);
++
++        if !is_markdown {
++            continue;
++        }
++
++        let relative_path = path.strip_prefix(repo_root).map_err(|error| {
++            format!(
++                "Failed to normalize file path {} relative to {}: {error}",
++                path.display(),
++                repo_root.display()
++            )
++        })?;
++
++        files.push(normalize_path_for_display(relative_path));
++    }
++
++    Ok(())
++}
++
+ fn repo_root(repo: &Repository) -> Result<PathBuf, String> {
+     if let Some(path) = repo.workdir() {
+         return Ok(path.to_path_buf());
+diff --git a/apps/desktop/src-tauri/src/lib.rs b/apps/desktop/src-tauri/src/lib.rs
+index 67e552a5f4e86cdf33c588bc00e6690fae5f837b..36502a2ecbb5e05cff57700f4fd3cb3689af31a8
+--- a/apps/desktop/src-tauri/src/lib.rs
++++ b/apps/desktop/src-tauri/src/lib.rs
+@@ -21,6 +21,11 @@
+ }
+ 
+ #[tauri::command]
++fn repo_files(repo_path: String) -> Result<Vec<String>, String> {
++    git_layer::repo_files(&repo_path)
++}
++
++#[tauri::command]
+ fn file_read(repo_path: String, file_path: String) -> Result<git_layer::FileReadResponse, String> {
+     git_layer::file_read(&repo_path, &file_path)
+ }
+@@ -67,6 +72,7 @@
+             healthcheck,
+             repo_init,
+             repo_open,
++            repo_files,
+             file_read,
+             file_write,
+             repo_status,
+diff --git a/apps/desktop/src-tauri/tests/git_layer_int.rs b/apps/desktop/src-tauri/tests/git_layer_int.rs
+index 7dc784e8a3820b5b62de715a3eae654898df3daa..fb230af5b892e20b86eeb240eaa14d4cf0327d16
+--- a/apps/desktop/src-tauri/tests/git_layer_int.rs
++++ b/apps/desktop/src-tauri/tests/git_layer_int.rs
+@@ -1,7 +1,7 @@
+ use git2::Repository;
+ use hyperdoc_desktop_lib::git_layer::{
+-    file_write, repo_commit, repo_init, repo_log, repo_open, repo_status, AutoCommitConfig,
+-    AutoCommitManager, AutoCommitOutcome,
++    file_write, repo_commit, repo_files, repo_init, repo_log, repo_open, repo_status,
++    AutoCommitConfig, AutoCommitManager, AutoCommitOutcome,
+ };
+ use std::fs;
+ use std::path::Path;
+@@ -137,6 +137,41 @@
+ }
+ 
+ #[test]
++fn repo_files_lists_markdown_files_from_nested_directories() {
++    let (_temp_dir, repo_path, manager) = init_repo();
++
++    file_write(
++        &repo_path,
++        "README.md",
++        "# Root doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write README");
++
++    file_write(
++        &repo_path,
++        "docs/spec.md",
++        "# Nested doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write nested markdown");
++
++    file_write(
++        &repo_path,
++        "docs/notes.txt",
++        "not markdown\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write non-markdown file");
++
++    let files = repo_files(&repo_path).expect("list repository files");
++    assert_eq!(files, vec![String::from("README.md"), String::from("docs/spec.md")]);
++}
++
++#[test]
+ fn save_debounce_creates_exactly_one_auto_commit_with_latest_content() {
+     let (_temp_dir, repo_path, manager) = init_repo();
+ 
+
+exec
+/bin/zsh -lc 'date "+%Y-%m-%d %H:%M %Z"' in /Users/lars/hyperdoc
+ succeeded in 0ms:
+2026-04-09 15:08 EDT
+
+diff --git a/apps/app-shell/src/App.tsx b/apps/app-shell/src/App.tsx
+index 2b048499c608e1ae2f6c29ee26ac919ff2d05977..8c13fd9a126b2f63a304a2283a04afb4294e4be9
+--- a/apps/app-shell/src/App.tsx
++++ b/apps/app-shell/src/App.tsx
+@@ -323,23 +323,17 @@
+ 
+   const registerRepo = useCallback(
+     (repo: RepoInfo, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
+-      let selectedEntry: RepoRegistryEntry | null = null;
+-
+-      setRepoRegistry((entries) => {
+-        const { updatedEntries, selectedEntry: nextEntry } = upsertRepoEntry(
+-          entries,
+-          repo,
+-          source,
+-          remoteUrl
+-        );
+-        selectedEntry = nextEntry;
+-        writeRepoRegistry(updatedEntries);
+-        return updatedEntries;
+-      });
+-
++      const { updatedEntries, selectedEntry } = upsertRepoEntry(
++        repoRegistry,
++        repo,
++        source,
++        remoteUrl
++      );
++      setRepoRegistry(updatedEntries);
++      writeRepoRegistry(updatedEntries);
+       return selectedEntry;
+     },
+-    []
++    [repoRegistry]
+   );
+ 
+   const refreshRepoFiles = useCallback(async (repoPath: string) => {
+@@ -375,15 +369,8 @@
+   }, []);
+ 
+   const loadTab = useCallback(async (repoPath: string, filePath: string) => {
+-    let shouldLoad = false;
+-
+     setTabs((currentTabs) => {
+       const currentTab = currentTabs[filePath];
+-      if (currentTab && (currentTab.isLoading || !currentTab.errorMessage)) {
+-        return currentTabs;
+-      }
+-
+-      shouldLoad = true;
+       return {
+         ...currentTabs,
+         [filePath]: {
+@@ -394,10 +381,6 @@
+         }
+       };
+     });
+-
+-    if (!shouldLoad) {
+-      return;
+-    }
+ 
+     try {
+       const response = await gitClient.fileRead(repoPath, filePath);
+diff --git a/apps/app-shell/src/components/SidebarFileTree.tsx b/apps/app-shell/src/components/SidebarFileTree.tsx
+index 71abcabe73bdd6c8cec1633cd06875087c108966..28e66c230045b01ed4ae932807e7f8614f2d86bc
+--- a/apps/app-shell/src/components/SidebarFileTree.tsx
++++ b/apps/app-shell/src/components/SidebarFileTree.tsx
+@@ -19,7 +19,7 @@
+         <h2>Files</h2>
+       </header>
+ 
+-      {isLoading ? <p className="panel-state">Loading repository files…</p> : null}
++      {isLoading ? <p className="panel-state">Loading repository files...</p> : null}
+       {!isLoading && errorMessage ? <p className="panel-state panel-state-error">{errorMessage}</p> : null}
+       {!isLoading && !errorMessage && files.length === 0 ? (
+         <p className="panel-state">No markdown files yet. Create one to start editing.</p>
+diff --git a/apps/desktop/src-tauri/src/git_layer.rs b/apps/desktop/src-tauri/src/git_layer.rs
+index f80086a08dd50d1938864ab82dfa7fbf2c439003..5dd357040d4fd71ff55c6e1214b8ddb8ac9b1793
+--- a/apps/desktop/src-tauri/src/git_layer.rs
++++ b/apps/desktop/src-tauri/src/git_layer.rs
+@@ -193,6 +193,19 @@
+     repo_info(&repo)
+ }
+ 
++pub fn repo_files(repo_path: &str) -> Result<Vec<String>, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let repo_root = repo_root(&repo)?;
++
++    let mut files = Vec::new();
++    collect_markdown_files(&repo_root, &repo_root, &mut files)?;
++
++    files.sort();
++    files.dedup();
++
++    Ok(files)
++}
++
+ pub fn file_read(repo_path: &str, file_path: &str) -> Result<FileReadResponse, String> {
+     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+     let repo_root = repo_root(&repo)?;
+@@ -554,6 +567,68 @@
+     })
+ }
+ 
++fn collect_markdown_files(
++    repo_root: &Path,
++    current_dir: &Path,
++    files: &mut Vec<String>,
++) -> Result<(), String> {
++    let entries = fs::read_dir(current_dir).map_err(|error| {
++        format!(
++            "Failed to read directory {}: {error}",
++            current_dir.display()
++        )
++    })?;
++
++    for entry_result in entries {
++        let entry = entry_result.map_err(|error| {
++            format!(
++                "Failed to inspect directory entry in {}: {error}",
++                current_dir.display()
++            )
++        })?;
++
++        let path = entry.path();
++        let file_type = entry.file_type().map_err(|error| {
++            format!("Failed to inspect file type for {}: {error}", path.display())
++        })?;
++
++        if file_type.is_dir() {
++            if entry.file_name() == ".git" {
++                continue;
++            }
++
++            collect_markdown_files(repo_root, &path, files)?;
++            continue;
++        }
++
++        if !file_type.is_file() {
++            continue;
++        }
++
++        let is_markdown = path
++            .extension()
++            .and_then(|extension| extension.to_str())
++            .map(|extension| extension.eq_ignore_ascii_case("md"))
++            .unwrap_or(false);
++
++        if !is_markdown {
++            continue;
++        }
++
++        let relative_path = path.strip_prefix(repo_root).map_err(|error| {
++            format!(
++                "Failed to normalize file path {} relative to {}: {error}",
++                path.display(),
++                repo_root.display()
++            )
++        })?;
++
++        files.push(normalize_path_for_display(relative_path));
++    }
++
++    Ok(())
++}
++
+ fn repo_root(repo: &Repository) -> Result<PathBuf, String> {
+     if let Some(path) = repo.workdir() {
+         return Ok(path.to_path_buf());
+diff --git a/apps/desktop/src-tauri/src/lib.rs b/apps/desktop/src-tauri/src/lib.rs
+index 67e552a5f4e86cdf33c588bc00e6690fae5f837b..36502a2ecbb5e05cff57700f4fd3cb3689af31a8
+--- a/apps/desktop/src-tauri/src/lib.rs
++++ b/apps/desktop/src-tauri/src/lib.rs
+@@ -21,6 +21,11 @@
+ }
+ 
+ #[tauri::command]
++fn repo_files(repo_path: String) -> Result<Vec<String>, String> {
++    git_layer::repo_files(&repo_path)
++}
++
++#[tauri::command]
+ fn file_read(repo_path: String, file_path: String) -> Result<git_layer::FileReadResponse, String> {
+     git_layer::file_read(&repo_path, &file_path)
+ }
+@@ -67,6 +72,7 @@
+             healthcheck,
+             repo_init,
+             repo_open,
++            repo_files,
+             file_read,
+             file_write,
+             repo_status,
+diff --git a/apps/desktop/src-tauri/tests/git_layer_int.rs b/apps/desktop/src-tauri/tests/git_layer_int.rs
+index 7dc784e8a3820b5b62de715a3eae654898df3daa..fb230af5b892e20b86eeb240eaa14d4cf0327d16
+--- a/apps/desktop/src-tauri/tests/git_layer_int.rs
++++ b/apps/desktop/src-tauri/tests/git_layer_int.rs
+@@ -1,7 +1,7 @@
+ use git2::Repository;
+ use hyperdoc_desktop_lib::git_layer::{
+-    file_write, repo_commit, repo_init, repo_log, repo_open, repo_status, AutoCommitConfig,
+-    AutoCommitManager, AutoCommitOutcome,
++    file_write, repo_commit, repo_files, repo_init, repo_log, repo_open, repo_status,
++    AutoCommitConfig, AutoCommitManager, AutoCommitOutcome,
+ };
+ use std::fs;
+ use std::path::Path;
+@@ -137,6 +137,41 @@
+ }
+ 
+ #[test]
++fn repo_files_lists_markdown_files_from_nested_directories() {
++    let (_temp_dir, repo_path, manager) = init_repo();
++
++    file_write(
++        &repo_path,
++        "README.md",
++        "# Root doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write README");
++
++    file_write(
++        &repo_path,
++        "docs/spec.md",
++        "# Nested doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write nested markdown");
++
++    file_write(
++        &repo_path,
++        "docs/notes.txt",
++        "not markdown\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write non-markdown file");
++
++    let files = repo_files(&repo_path).expect("list repository files");
++    assert_eq!(files, vec![String::from("README.md"), String::from("docs/spec.md")]);
++}
++
++#[test]
+ fn save_debounce_creates_exactly_one_auto_commit_with_latest_content() {
+     let (_temp_dir, repo_path, manager) = init_repo();
+ 
+
+exec
+/bin/zsh -lc "cat >> .ralph/progress.md <<'EOF'
+## [2026-04-09 15:08 EDT] - US-004: Build application shell with welcome flow and workspace routes
+Thread: 
+Run: 20260409-142043-1362 (iteration 4)
+Run log: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-4.log
+Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-4.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: dbd96ef feat(app-shell): build welcome and workspace routes
+- Post-commit status: .ralph/runs/run-20260409-142043-1362-iter-4.log modified after commit capture and progress update
+- Verification:
+  - Command: npm run lint -> PASS
+  - Command: npm run typecheck -> PASS
+  - Command: npm run test:unit -> PASS
+  - Command: npm run test:integration -> PASS
+  - Command: npm run test:e2e -> PASS
+  - Command: cargo test -> PASS
+  - Command: cargo clippy -- -D warnings -> PASS
+  - Command: npm run build -> PASS
+  - Command: npm run build:desktop -> PASS
+  - Command: npm run test:installers -> PASS
+  - Command: HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev -- --host 127.0.0.1 --port 4173 -> PASS (Vite started without runtime/build errors)
+  - Command: Playwright browser flow against http://127.0.0.1:4173/welcome -> PASS (open repo, select docs/spec.md, edit/save, git status updated; screenshot: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-4-workspace.png)
+- Files changed:
+  - apps/app-shell/src/App.tsx
+  - apps/app-shell/src/gitClient.ts
+  - apps/app-shell/src/components/SidebarFileTree.tsx
+  - apps/app-shell/src/components/TabBar.tsx
+  - apps/app-shell/src/components/EditorPane.tsx
+  - apps/app-shell/src/components/StatusBar.tsx
+  - apps/app-shell/src/styles.css
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/git_layer.rs
+  - apps/desktop/src-tauri/tests/git_layer_int.rs
+  - .ralph/activity.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260409-142043-1362-iter-4.log
+- What was implemented
+  - Added route "'`/welcome` with working actions for opening local repositories, creating managed repositories, and clone-flow scaffolding.
+  - Added graceful non-git folder handling with a dialog that explains git is required and offers repository initialization in place.
+  - Added route parsing/navigation for `/repo/:repoId/file/*` and built workspace shell using `SidebarFileTree`, `TabBar`, `EditorPane`, and `StatusBar` with loading/empty/error handling.
+  - Wired file open/save and status refresh flows from UI into the git command layer through a typed client bridge.
+  - Added `repo_files` Rust command and coverage so workspace file tree can load markdown files from nested repository paths.
+  - Verified the acceptance example in a browser run: welcome -> open repo -> select `docs/spec.md` -> edit -> save -> status indicator updates.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - A lightweight route parser with encoded wildcard file paths is sufficient for desktop shell flows before introducing full router dependencies.
+  - Gotchas encountered
+  - State-updater side effects are not reliable for control flow in React; tab load orchestration must not depend on synchronous updater execution.
+  - Useful context
+  - Browser fallback in the git client keeps app-shell workflows testable in `npm run dev` even when Tauri IPC is unavailable.
+---
+EOF' in /Users/lars/hyperdoc
+ succeeded in 0ms:
+diff --git a/apps/app-shell/src/App.tsx b/apps/app-shell/src/App.tsx
+index 2b048499c608e1ae2f6c29ee26ac919ff2d05977..8c13fd9a126b2f63a304a2283a04afb4294e4be9
+--- a/apps/app-shell/src/App.tsx
++++ b/apps/app-shell/src/App.tsx
+@@ -323,23 +323,17 @@
+ 
+   const registerRepo = useCallback(
+     (repo: RepoInfo, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
+-      let selectedEntry: RepoRegistryEntry | null = null;
+-
+-      setRepoRegistry((entries) => {
+-        const { updatedEntries, selectedEntry: nextEntry } = upsertRepoEntry(
+-          entries,
+-          repo,
+-          source,
+-          remoteUrl
+-        );
+-        selectedEntry = nextEntry;
+-        writeRepoRegistry(updatedEntries);
+-        return updatedEntries;
+-      });
+-
++      const { updatedEntries, selectedEntry } = upsertRepoEntry(
++        repoRegistry,
++        repo,
++        source,
++        remoteUrl
++      );
++      setRepoRegistry(updatedEntries);
++      writeRepoRegistry(updatedEntries);
+       return selectedEntry;
+     },
+-    []
++    [repoRegistry]
+   );
+ 
+   const refreshRepoFiles = useCallback(async (repoPath: string) => {
+@@ -375,15 +369,8 @@
+   }, []);
+ 
+   const loadTab = useCallback(async (repoPath: string, filePath: string) => {
+-    let shouldLoad = false;
+-
+     setTabs((currentTabs) => {
+       const currentTab = currentTabs[filePath];
+-      if (currentTab && (currentTab.isLoading || !currentTab.errorMessage)) {
+-        return currentTabs;
+-      }
+-
+-      shouldLoad = true;
+       return {
+         ...currentTabs,
+         [filePath]: {
+@@ -394,10 +381,6 @@
+         }
+       };
+     });
+-
+-    if (!shouldLoad) {
+-      return;
+-    }
+ 
+     try {
+       const response = await gitClient.fileRead(repoPath, filePath);
+diff --git a/apps/app-shell/src/components/SidebarFileTree.tsx b/apps/app-shell/src/components/SidebarFileTree.tsx
+index 71abcabe73bdd6c8cec1633cd06875087c108966..28e66c230045b01ed4ae932807e7f8614f2d86bc
+--- a/apps/app-shell/src/components/SidebarFileTree.tsx
++++ b/apps/app-shell/src/components/SidebarFileTree.tsx
+@@ -19,7 +19,7 @@
+         <h2>Files</h2>
+       </header>
+ 
+-      {isLoading ? <p className="panel-state">Loading repository files…</p> : null}
++      {isLoading ? <p className="panel-state">Loading repository files...</p> : null}
+       {!isLoading && errorMessage ? <p className="panel-state panel-state-error">{errorMessage}</p> : null}
+       {!isLoading && !errorMessage && files.length === 0 ? (
+         <p className="panel-state">No markdown files yet. Create one to start editing.</p>
+diff --git a/apps/desktop/src-tauri/src/git_layer.rs b/apps/desktop/src-tauri/src/git_layer.rs
+index f80086a08dd50d1938864ab82dfa7fbf2c439003..5dd357040d4fd71ff55c6e1214b8ddb8ac9b1793
+--- a/apps/desktop/src-tauri/src/git_layer.rs
++++ b/apps/desktop/src-tauri/src/git_layer.rs
+@@ -193,6 +193,19 @@
+     repo_info(&repo)
+ }
+ 
++pub fn repo_files(repo_path: &str) -> Result<Vec<String>, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let repo_root = repo_root(&repo)?;
++
++    let mut files = Vec::new();
++    collect_markdown_files(&repo_root, &repo_root, &mut files)?;
++
++    files.sort();
++    files.dedup();
++
++    Ok(files)
++}
++
+ pub fn file_read(repo_path: &str, file_path: &str) -> Result<FileReadResponse, String> {
+     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+     let repo_root = repo_root(&repo)?;
+@@ -554,6 +567,68 @@
+     })
+ }
+ 
++fn collect_markdown_files(
++    repo_root: &Path,
++    current_dir: &Path,
++    files: &mut Vec<String>,
++) -> Result<(), String> {
++    let entries = fs::read_dir(current_dir).map_err(|error| {
++        format!(
++            "Failed to read directory {}: {error}",
++            current_dir.display()
++        )
++    })?;
++
++    for entry_result in entries {
++        let entry = entry_result.map_err(|error| {
++            format!(
++                "Failed to inspect directory entry in {}: {error}",
++                current_dir.display()
++            )
++        })?;
++
++        let path = entry.path();
++        let file_type = entry.file_type().map_err(|error| {
++            format!("Failed to inspect file type for {}: {error}", path.display())
++        })?;
++
++        if file_type.is_dir() {
++            if entry.file_name() == ".git" {
++                continue;
++            }
++
++            collect_markdown_files(repo_root, &path, files)?;
++            continue;
++        }
++
++        if !file_type.is_file() {
++            continue;
++        }
++
++        let is_markdown = path
++            .extension()
++            .and_then(|extension| extension.to_str())
++            .map(|extension| extension.eq_ignore_ascii_case("md"))
++            .unwrap_or(false);
++
++        if !is_markdown {
++            continue;
++        }
++
++        let relative_path = path.strip_prefix(repo_root).map_err(|error| {
++            format!(
++                "Failed to normalize file path {} relative to {}: {error}",
++                path.display(),
++                repo_root.display()
++            )
++        })?;
++
++        files.push(normalize_path_for_display(relative_path));
++    }
++
++    Ok(())
++}
++
+ fn repo_root(repo: &Repository) -> Result<PathBuf, String> {
+     if let Some(path) = repo.workdir() {
+         return Ok(path.to_path_buf());
+diff --git a/apps/desktop/src-tauri/src/lib.rs b/apps/desktop/src-tauri/src/lib.rs
+index 67e552a5f4e86cdf33c588bc00e6690fae5f837b..36502a2ecbb5e05cff57700f4fd3cb3689af31a8
+--- a/apps/desktop/src-tauri/src/lib.rs
++++ b/apps/desktop/src-tauri/src/lib.rs
+@@ -21,6 +21,11 @@
+ }
+ 
+ #[tauri::command]
++fn repo_files(repo_path: String) -> Result<Vec<String>, String> {
++    git_layer::repo_files(&repo_path)
++}
++
++#[tauri::command]
+ fn file_read(repo_path: String, file_path: String) -> Result<git_layer::FileReadResponse, String> {
+     git_layer::file_read(&repo_path, &file_path)
+ }
+@@ -67,6 +72,7 @@
+             healthcheck,
+             repo_init,
+             repo_open,
++            repo_files,
+             file_read,
+             file_write,
+             repo_status,
+diff --git a/apps/desktop/src-tauri/tests/git_layer_int.rs b/apps/desktop/src-tauri/tests/git_layer_int.rs
+index 7dc784e8a3820b5b62de715a3eae654898df3daa..fb230af5b892e20b86eeb240eaa14d4cf0327d16
+--- a/apps/desktop/src-tauri/tests/git_layer_int.rs
++++ b/apps/desktop/src-tauri/tests/git_layer_int.rs
+@@ -1,7 +1,7 @@
+ use git2::Repository;
+ use hyperdoc_desktop_lib::git_layer::{
+-    file_write, repo_commit, repo_init, repo_log, repo_open, repo_status, AutoCommitConfig,
+-    AutoCommitManager, AutoCommitOutcome,
++    file_write, repo_commit, repo_files, repo_init, repo_log, repo_open, repo_status,
++    AutoCommitConfig, AutoCommitManager, AutoCommitOutcome,
+ };
+ use std::fs;
+ use std::path::Path;
+@@ -137,6 +137,41 @@
+ }
+ 
+ #[test]
++fn repo_files_lists_markdown_files_from_nested_directories() {
++    let (_temp_dir, repo_path, manager) = init_repo();
++
++    file_write(
++        &repo_path,
++        "README.md",
++        "# Root doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write README");
++
++    file_write(
++        &repo_path,
++        "docs/spec.md",
++        "# Nested doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write nested markdown");
++
++    file_write(
++        &repo_path,
++        "docs/notes.txt",
++        "not markdown\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write non-markdown file");
++
++    let files = repo_files(&repo_path).expect("list repository files");
++    assert_eq!(files, vec![String::from("README.md"), String::from("docs/spec.md")]);
++}
++
++#[test]
+ fn save_debounce_creates_exactly_one_auto_commit_with_latest_content() {
+     let (_temp_dir, repo_path, manager) = init_repo();
+ 
+
+exec
+/bin/zsh -lc 'tail -n 80 .ralph/progress.md' in /Users/lars/hyperdoc
+ succeeded in 0ms:
+  - Command: npm run test:e2e -> PASS
+  - Command: cargo test -> PASS
+  - Command: cargo clippy -- -D warnings -> PASS
+  - Command: npm run build -> PASS
+  - Command: npm run build:desktop -> PASS
+  - Command: npm run test:installers -> PASS
+  - Command: HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev -- --host 127.0.0.1 --port 4173 -> PASS (Vite started cleanly)
+  - Command: cargo test -p hyperdoc-desktop -> PASS
+- Files changed:
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/git_layer.rs
+  - apps/desktop/src-tauri/tests/git_layer_int.rs
+  - Cargo.lock
+  - .ralph/activity.log
+  - .ralph/progress.md
+- What was implemented
+  - Added git2-backed Tauri command surface for repository init/open, file read/write, status, commit, and log responses.
+  - Implemented debounced auto-commit scheduling on file-save writes with configurable debounce interval and commit message template tokens (`{{file_path}}`, `{{timestamp}}`).
+  - Added auto-commit safety blockers with explicit remediation messaging for detached HEAD state, conflicted index state, and merge conflict markers in saved content.
+  - Added Rust integration tests against temporary repositories for init/status/commit/log flows, debounced single-commit save behavior, and blocked auto-commit negative cases.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Keeping backend logic in a reusable Rust service module makes Tauri command wrappers thin and straightforward to integration test.
+  - Gotchas encountered
+  - Rust 2021 in this repo does not support `if let`-chains used by newer editions; use nested `if let` instead.
+  - Useful context
+  - Git paths resolved via `Repository::discover` can normalize to `/private/...` on macOS temp dirs, so tests should compare canonicalized paths.
+---
+## [2026-04-09 15:08 EDT] - US-004: Build application shell with welcome flow and workspace routes
+Thread: 
+Run: 20260409-142043-1362 (iteration 4)
+Run log: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-4.log
+Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-4.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: dbd96ef feat(app-shell): build welcome and workspace routes
+- Post-commit status: .ralph/runs/run-20260409-142043-1362-iter-4.log modified after commit capture and progress update
+- Verification:
+  - Command: npm run lint -> PASS
+  - Command: npm run typecheck -> PASS
+  - Command: npm run test:unit -> PASS
+  - Command: npm run test:integration -> PASS
+  - Command: npm run test:e2e -> PASS
+  - Command: cargo test -> PASS
+  - Command: cargo clippy -- -D warnings -> PASS
+  - Command: npm run build -> PASS
+  - Command: npm run build:desktop -> PASS
+  - Command: npm run test:installers -> PASS
+  - Command: HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev -- --host 127.0.0.1 --port 4173 -> PASS (Vite started without runtime/build errors)
+  - Command: Playwright browser flow against http://127.0.0.1:4173/welcome -> PASS (open repo, select docs/spec.md, edit/save, git status updated; screenshot: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-4-workspace.png)
+- Files changed:
+  - apps/app-shell/src/App.tsx
+  - apps/app-shell/src/gitClient.ts
+  - apps/app-shell/src/components/SidebarFileTree.tsx
+  - apps/app-shell/src/components/TabBar.tsx
+  - apps/app-shell/src/components/EditorPane.tsx
+  - apps/app-shell/src/components/StatusBar.tsx
+  - apps/app-shell/src/styles.css
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/git_layer.rs
+  - apps/desktop/src-tauri/tests/git_layer_int.rs
+  - .ralph/activity.log
+  - .ralph/progress.md
+  - .ralph/runs/run-20260409-142043-1362-iter-4.log
+- What was implemented
+  - Added route `/welcome` with working actions for opening local repositories, creating managed repositories, and clone-flow scaffolding.
+  - Added graceful non-git folder handling with a dialog that explains git is required and offers repository initialization in place.
+  - Added route parsing/navigation for `/repo/:repoId/file/*` and built workspace shell using `SidebarFileTree`, `TabBar`, `EditorPane`, and `StatusBar` with loading/empty/error handling.
+  - Wired file open/save and status refresh flows from UI into the git command layer through a typed client bridge.
+  - Added `repo_files` Rust command and coverage so workspace file tree can load markdown files from nested repository paths.
+  - Verified the acceptance example in a browser run: welcome -> open repo -> select `docs/spec.md` -> edit -> save -> status indicator updates.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - A lightweight route parser with encoded wildcard file paths is sufficient for desktop shell flows before introducing full router dependencies.
+  - Gotchas encountered
+  - State-updater side effects are not reliable for control flow in React; tab load orchestration must not depend on synchronous updater execution.
+  - Useful context
+  - Browser fallback in the git client keeps app-shell workflows testable in `npm run dev` even when Tauri IPC is unavailable.
+---
+
+diff --git a/apps/app-shell/src/App.tsx b/apps/app-shell/src/App.tsx
+index 2b048499c608e1ae2f6c29ee26ac919ff2d05977..8c13fd9a126b2f63a304a2283a04afb4294e4be9
+--- a/apps/app-shell/src/App.tsx
++++ b/apps/app-shell/src/App.tsx
+@@ -323,23 +323,17 @@
+ 
+   const registerRepo = useCallback(
+     (repo: RepoInfo, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
+-      let selectedEntry: RepoRegistryEntry | null = null;
+-
+-      setRepoRegistry((entries) => {
+-        const { updatedEntries, selectedEntry: nextEntry } = upsertRepoEntry(
+-          entries,
+-          repo,
+-          source,
+-          remoteUrl
+-        );
+-        selectedEntry = nextEntry;
+-        writeRepoRegistry(updatedEntries);
+-        return updatedEntries;
+-      });
+-
++      const { updatedEntries, selectedEntry } = upsertRepoEntry(
++        repoRegistry,
++        repo,
++        source,
++        remoteUrl
++      );
++      setRepoRegistry(updatedEntries);
++      writeRepoRegistry(updatedEntries);
+       return selectedEntry;
+     },
+-    []
++    [repoRegistry]
+   );
+ 
+   const refreshRepoFiles = useCallback(async (repoPath: string) => {
+@@ -375,15 +369,8 @@
+   }, []);
+ 
+   const loadTab = useCallback(async (repoPath: string, filePath: string) => {
+-    let shouldLoad = false;
+-
+     setTabs((currentTabs) => {
+       const currentTab = currentTabs[filePath];
+-      if (currentTab && (currentTab.isLoading || !currentTab.errorMessage)) {
+-        return currentTabs;
+-      }
+-
+-      shouldLoad = true;
+       return {
+         ...currentTabs,
+         [filePath]: {
+@@ -394,10 +381,6 @@
+         }
+       };
+     });
+-
+-    if (!shouldLoad) {
+-      return;
+-    }
+ 
+     try {
+       const response = await gitClient.fileRead(repoPath, filePath);
+diff --git a/apps/app-shell/src/components/SidebarFileTree.tsx b/apps/app-shell/src/components/SidebarFileTree.tsx
+index 71abcabe73bdd6c8cec1633cd06875087c108966..28e66c230045b01ed4ae932807e7f8614f2d86bc
+--- a/apps/app-shell/src/components/SidebarFileTree.tsx
++++ b/apps/app-shell/src/components/SidebarFileTree.tsx
+@@ -19,7 +19,7 @@
+         <h2>Files</h2>
+       </header>
+ 
+-      {isLoading ? <p className="panel-state">Loading repository files…</p> : null}
++      {isLoading ? <p className="panel-state">Loading repository files...</p> : null}
+       {!isLoading && errorMessage ? <p className="panel-state panel-state-error">{errorMessage}</p> : null}
+       {!isLoading && !errorMessage && files.length === 0 ? (
+         <p className="panel-state">No markdown files yet. Create one to start editing.</p>
+diff --git a/apps/desktop/src-tauri/src/git_layer.rs b/apps/desktop/src-tauri/src/git_layer.rs
+index f80086a08dd50d1938864ab82dfa7fbf2c439003..5dd357040d4fd71ff55c6e1214b8ddb8ac9b1793
+--- a/apps/desktop/src-tauri/src/git_layer.rs
++++ b/apps/desktop/src-tauri/src/git_layer.rs
+@@ -193,6 +193,19 @@
+     repo_info(&repo)
+ }
+ 
++pub fn repo_files(repo_path: &str) -> Result<Vec<String>, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let repo_root = repo_root(&repo)?;
++
++    let mut files = Vec::new();
++    collect_markdown_files(&repo_root, &repo_root, &mut files)?;
++
++    files.sort();
++    files.dedup();
++
++    Ok(files)
++}
++
+ pub fn file_read(repo_path: &str, file_path: &str) -> Result<FileReadResponse, String> {
+     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+     let repo_root = repo_root(&repo)?;
+@@ -554,6 +567,68 @@
+     })
+ }
+ 
++fn collect_markdown_files(
++    repo_root: &Path,
++    current_dir: &Path,
++    files: &mut Vec<String>,
++) -> Result<(), String> {
++    let entries = fs::read_dir(current_dir).map_err(|error| {
++        format!(
++            "Failed to read directory {}: {error}",
++            current_dir.display()
++        )
++    })?;
++
++    for entry_result in entries {
++        let entry = entry_result.map_err(|error| {
++            format!(
++                "Failed to inspect directory entry in {}: {error}",
++                current_dir.display()
++            )
++        })?;
++
++        let path = entry.path();
++        let file_type = entry.file_type().map_err(|error| {
++            format!("Failed to inspect file type for {}: {error}", path.display())
++        })?;
++
++        if file_type.is_dir() {
++            if entry.file_name() == ".git" {
++                continue;
++            }
++
++            collect_markdown_files(repo_root, &path, files)?;
++            continue;
++        }
++
++        if !file_type.is_file() {
++            continue;
++        }
++
++        let is_markdown = path
++            .extension()
++            .and_then(|extension| extension.to_str())
++            .map(|extension| extension.eq_ignore_ascii_case("md"))
++            .unwrap_or(false);
++
++        if !is_markdown {
++            continue;
++        }
++
++        let relative_path = path.strip_prefix(repo_root).map_err(|error| {
++            format!(
++                "Failed to normalize file path {} relative to {}: {error}",
++                path.display(),
++                repo_root.display()
++            )
++        })?;
++
++        files.push(normalize_path_for_display(relative_path));
++    }
++
++    Ok(())
++}
++
+ fn repo_root(repo: &Repository) -> Result<PathBuf, String> {
+     if let Some(path) = repo.workdir() {
+         return Ok(path.to_path_buf());
+diff --git a/apps/desktop/src-tauri/src/lib.rs b/apps/desktop/src-tauri/src/lib.rs
+index 67e552a5f4e86cdf33c588bc00e6690fae5f837b..36502a2ecbb5e05cff57700f4fd3cb3689af31a8
+--- a/apps/desktop/src-tauri/src/lib.rs
++++ b/apps/desktop/src-tauri/src/lib.rs
+@@ -21,6 +21,11 @@
+ }
+ 
+ #[tauri::command]
++fn repo_files(repo_path: String) -> Result<Vec<String>, String> {
++    git_layer::repo_files(&repo_path)
++}
++
++#[tauri::command]
+ fn file_read(repo_path: String, file_path: String) -> Result<git_layer::FileReadResponse, String> {
+     git_layer::file_read(&repo_path, &file_path)
+ }
+@@ -67,6 +72,7 @@
+             healthcheck,
+             repo_init,
+             repo_open,
++            repo_files,
+             file_read,
+             file_write,
+             repo_status,
+diff --git a/apps/desktop/src-tauri/tests/git_layer_int.rs b/apps/desktop/src-tauri/tests/git_layer_int.rs
+index 7dc784e8a3820b5b62de715a3eae654898df3daa..fb230af5b892e20b86eeb240eaa14d4cf0327d16
+--- a/apps/desktop/src-tauri/tests/git_layer_int.rs
++++ b/apps/desktop/src-tauri/tests/git_layer_int.rs
+@@ -1,7 +1,7 @@
+ use git2::Repository;
+ use hyperdoc_desktop_lib::git_layer::{
+-    file_write, repo_commit, repo_init, repo_log, repo_open, repo_status, AutoCommitConfig,
+-    AutoCommitManager, AutoCommitOutcome,
++    file_write, repo_commit, repo_files, repo_init, repo_log, repo_open, repo_status,
++    AutoCommitConfig, AutoCommitManager, AutoCommitOutcome,
+ };
+ use std::fs;
+ use std::path::Path;
+@@ -137,6 +137,41 @@
+ }
+ 
+ #[test]
++fn repo_files_lists_markdown_files_from_nested_directories() {
++    let (_temp_dir, repo_path, manager) = init_repo();
++
++    file_write(
++        &repo_path,
++        "README.md",
++        "# Root doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write README");
++
++    file_write(
++        &repo_path,
++        "docs/spec.md",
++        "# Nested doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write nested markdown");
++
++    file_write(
++        &repo_path,
++        "docs/notes.txt",
++        "not markdown\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write non-markdown file");
++
++    let files = repo_files(&repo_path).expect("list repository files");
++    assert_eq!(files, vec![String::from("README.md"), String::from("docs/spec.md")]);
++}
++
++#[test]
+ fn save_debounce_creates_exactly_one_auto_commit_with_latest_content() {
+     let (_temp_dir, repo_path, manager) = init_repo();
+ 
+
+exec
+/bin/zsh -lc 'ralph log "US-004 progress entry appended to .ralph/progress.md"' in /Users/lars/hyperdoc
+ succeeded in 0ms:
+Using bundled templates: /Users/lars/.nvm/versions/node/v22.20.0/lib/node_modules/@iannuttall/ralph/.agents/ralph
+
+diff --git a/apps/app-shell/src/App.tsx b/apps/app-shell/src/App.tsx
+index 2b048499c608e1ae2f6c29ee26ac919ff2d05977..8c13fd9a126b2f63a304a2283a04afb4294e4be9
+--- a/apps/app-shell/src/App.tsx
++++ b/apps/app-shell/src/App.tsx
+@@ -323,23 +323,17 @@
+ 
+   const registerRepo = useCallback(
+     (repo: RepoInfo, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
+-      let selectedEntry: RepoRegistryEntry | null = null;
+-
+-      setRepoRegistry((entries) => {
+-        const { updatedEntries, selectedEntry: nextEntry } = upsertRepoEntry(
+-          entries,
+-          repo,
+-          source,
+-          remoteUrl
+-        );
+-        selectedEntry = nextEntry;
+-        writeRepoRegistry(updatedEntries);
+-        return updatedEntries;
+-      });
+-
++      const { updatedEntries, selectedEntry } = upsertRepoEntry(
++        repoRegistry,
++        repo,
++        source,
++        remoteUrl
++      );
++      setRepoRegistry(updatedEntries);
++      writeRepoRegistry(updatedEntries);
+       return selectedEntry;
+     },
+-    []
++    [repoRegistry]
+   );
+ 
+   const refreshRepoFiles = useCallback(async (repoPath: string) => {
+@@ -375,15 +369,8 @@
+   }, []);
+ 
+   const loadTab = useCallback(async (repoPath: string, filePath: string) => {
+-    let shouldLoad = false;
+-
+     setTabs((currentTabs) => {
+       const currentTab = currentTabs[filePath];
+-      if (currentTab && (currentTab.isLoading || !currentTab.errorMessage)) {
+-        return currentTabs;
+-      }
+-
+-      shouldLoad = true;
+       return {
+         ...currentTabs,
+         [filePath]: {
+@@ -394,10 +381,6 @@
+         }
+       };
+     });
+-
+-    if (!shouldLoad) {
+-      return;
+-    }
+ 
+     try {
+       const response = await gitClient.fileRead(repoPath, filePath);
+diff --git a/apps/app-shell/src/components/SidebarFileTree.tsx b/apps/app-shell/src/components/SidebarFileTree.tsx
+index 71abcabe73bdd6c8cec1633cd06875087c108966..28e66c230045b01ed4ae932807e7f8614f2d86bc
+--- a/apps/app-shell/src/components/SidebarFileTree.tsx
++++ b/apps/app-shell/src/components/SidebarFileTree.tsx
+@@ -19,7 +19,7 @@
+         <h2>Files</h2>
+       </header>
+ 
+-      {isLoading ? <p className="panel-state">Loading repository files…</p> : null}
++      {isLoading ? <p className="panel-state">Loading repository files...</p> : null}
+       {!isLoading && errorMessage ? <p className="panel-state panel-state-error">{errorMessage}</p> : null}
+       {!isLoading && !errorMessage && files.length === 0 ? (
+         <p className="panel-state">No markdown files yet. Create one to start editing.</p>
+diff --git a/apps/desktop/src-tauri/src/git_layer.rs b/apps/desktop/src-tauri/src/git_layer.rs
+index f80086a08dd50d1938864ab82dfa7fbf2c439003..5dd357040d4fd71ff55c6e1214b8ddb8ac9b1793
+--- a/apps/desktop/src-tauri/src/git_layer.rs
++++ b/apps/desktop/src-tauri/src/git_layer.rs
+@@ -193,6 +193,19 @@
+     repo_info(&repo)
+ }
+ 
++pub fn repo_files(repo_path: &str) -> Result<Vec<String>, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let repo_root = repo_root(&repo)?;
++
++    let mut files = Vec::new();
++    collect_markdown_files(&repo_root, &repo_root, &mut files)?;
++
++    files.sort();
++    files.dedup();
++
++    Ok(files)
++}
++
+ pub fn file_read(repo_path: &str, file_path: &str) -> Result<FileReadResponse, String> {
+     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+     let repo_root = repo_root(&repo)?;
+@@ -554,6 +567,68 @@
+     })
+ }
+ 
++fn collect_markdown_files(
++    repo_root: &Path,
++    current_dir: &Path,
++    files: &mut Vec<String>,
++) -> Result<(), String> {
++    let entries = fs::read_dir(current_dir).map_err(|error| {
++        format!(
++            "Failed to read directory {}: {error}",
++            current_dir.display()
++        )
++    })?;
++
++    for entry_result in entries {
++        let entry = entry_result.map_err(|error| {
++            format!(
++                "Failed to inspect directory entry in {}: {error}",
++                current_dir.display()
++            )
++        })?;
++
++        let path = entry.path();
++        let file_type = entry.file_type().map_err(|error| {
++            format!("Failed to inspect file type for {}: {error}", path.display())
++        })?;
++
++        if file_type.is_dir() {
++            if entry.file_name() == ".git" {
++                continue;
++            }
++
++            collect_markdown_files(repo_root, &path, files)?;
++            continue;
++        }
++
++        if !file_type.is_file() {
++            continue;
++        }
++
++        let is_markdown = path
++            .extension()
++            .and_then(|extension| extension.to_str())
++            .map(|extension| extension.eq_ignore_ascii_case("md"))
++            .unwrap_or(false);
++
++        if !is_markdown {
++            continue;
++        }
++
++        let relative_path = path.strip_prefix(repo_root).map_err(|error| {
++            format!(
++                "Failed to normalize file path {} relative to {}: {error}",
++                path.display(),
++                repo_root.display()
++            )
++        })?;
++
++        files.push(normalize_path_for_display(relative_path));
++    }
++
++    Ok(())
++}
++
+ fn repo_root(repo: &Repository) -> Result<PathBuf, String> {
+     if let Some(path) = repo.workdir() {
+         return Ok(path.to_path_buf());
+diff --git a/apps/desktop/src-tauri/src/lib.rs b/apps/desktop/src-tauri/src/lib.rs
+index 67e552a5f4e86cdf33c588bc00e6690fae5f837b..36502a2ecbb5e05cff57700f4fd3cb3689af31a8
+--- a/apps/desktop/src-tauri/src/lib.rs
++++ b/apps/desktop/src-tauri/src/lib.rs
+@@ -21,6 +21,11 @@
+ }
+ 
+ #[tauri::command]
++fn repo_files(repo_path: String) -> Result<Vec<String>, String> {
++    git_layer::repo_files(&repo_path)
++}
++
++#[tauri::command]
+ fn file_read(repo_path: String, file_path: String) -> Result<git_layer::FileReadResponse, String> {
+     git_layer::file_read(&repo_path, &file_path)
+ }
+@@ -67,6 +72,7 @@
+             healthcheck,
+             repo_init,
+             repo_open,
++            repo_files,
+             file_read,
+             file_write,
+             repo_status,
+diff --git a/apps/desktop/src-tauri/tests/git_layer_int.rs b/apps/desktop/src-tauri/tests/git_layer_int.rs
+index 7dc784e8a3820b5b62de715a3eae654898df3daa..fb230af5b892e20b86eeb240eaa14d4cf0327d16
+--- a/apps/desktop/src-tauri/tests/git_layer_int.rs
++++ b/apps/desktop/src-tauri/tests/git_layer_int.rs
+@@ -1,7 +1,7 @@
+ use git2::Repository;
+ use hyperdoc_desktop_lib::git_layer::{
+-    file_write, repo_commit, repo_init, repo_log, repo_open, repo_status, AutoCommitConfig,
+-    AutoCommitManager, AutoCommitOutcome,
++    file_write, repo_commit, repo_files, repo_init, repo_log, repo_open, repo_status,
++    AutoCommitConfig, AutoCommitManager, AutoCommitOutcome,
+ };
+ use std::fs;
+ use std::path::Path;
+@@ -137,6 +137,41 @@
+ }
+ 
+ #[test]
++fn repo_files_lists_markdown_files_from_nested_directories() {
++    let (_temp_dir, repo_path, manager) = init_repo();
++
++    file_write(
++        &repo_path,
++        "README.md",
++        "# Root doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write README");
++
++    file_write(
++        &repo_path,
++        "docs/spec.md",
++        "# Nested doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write nested markdown");
++
++    file_write(
++        &repo_path,
++        "docs/notes.txt",
++        "not markdown\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write non-markdown file");
++
++    let files = repo_files(&repo_path).expect("list repository files");
++    assert_eq!(files, vec![String::from("README.md"), String::from("docs/spec.md")]);
++}
++
++#[test]
+ fn save_debounce_creates_exactly_one_auto_commit_with_latest_content() {
+     let (_temp_dir, repo_path, manager) = init_repo();
+ 
+
+exec
+/bin/zsh -lc 'git status --short' in /Users/lars/hyperdoc
+ succeeded in 0ms:
+ M .ralph/activity.log
+ M .ralph/progress.md
+ M .ralph/runs/run-20260409-142043-1362-iter-4.log
+
+diff --git a/apps/app-shell/src/App.tsx b/apps/app-shell/src/App.tsx
+index 2b048499c608e1ae2f6c29ee26ac919ff2d05977..8c13fd9a126b2f63a304a2283a04afb4294e4be9
+--- a/apps/app-shell/src/App.tsx
++++ b/apps/app-shell/src/App.tsx
+@@ -323,23 +323,17 @@
+ 
+   const registerRepo = useCallback(
+     (repo: RepoInfo, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
+-      let selectedEntry: RepoRegistryEntry | null = null;
+-
+-      setRepoRegistry((entries) => {
+-        const { updatedEntries, selectedEntry: nextEntry } = upsertRepoEntry(
+-          entries,
+-          repo,
+-          source,
+-          remoteUrl
+-        );
+-        selectedEntry = nextEntry;
+-        writeRepoRegistry(updatedEntries);
+-        return updatedEntries;
+-      });
+-
++      const { updatedEntries, selectedEntry } = upsertRepoEntry(
++        repoRegistry,
++        repo,
++        source,
++        remoteUrl
++      );
++      setRepoRegistry(updatedEntries);
++      writeRepoRegistry(updatedEntries);
+       return selectedEntry;
+     },
+-    []
++    [repoRegistry]
+   );
+ 
+   const refreshRepoFiles = useCallback(async (repoPath: string) => {
+@@ -375,15 +369,8 @@
+   }, []);
+ 
+   const loadTab = useCallback(async (repoPath: string, filePath: string) => {
+-    let shouldLoad = false;
+-
+     setTabs((currentTabs) => {
+       const currentTab = currentTabs[filePath];
+-      if (currentTab && (currentTab.isLoading || !currentTab.errorMessage)) {
+-        return currentTabs;
+-      }
+-
+-      shouldLoad = true;
+       return {
+         ...currentTabs,
+         [filePath]: {
+@@ -394,10 +381,6 @@
+         }
+       };
+     });
+-
+-    if (!shouldLoad) {
+-      return;
+-    }
+ 
+     try {
+       const response = await gitClient.fileRead(repoPath, filePath);
+diff --git a/apps/app-shell/src/components/SidebarFileTree.tsx b/apps/app-shell/src/components/SidebarFileTree.tsx
+index 71abcabe73bdd6c8cec1633cd06875087c108966..28e66c230045b01ed4ae932807e7f8614f2d86bc
+--- a/apps/app-shell/src/components/SidebarFileTree.tsx
++++ b/apps/app-shell/src/components/SidebarFileTree.tsx
+@@ -19,7 +19,7 @@
+         <h2>Files</h2>
+       </header>
+ 
+-      {isLoading ? <p className="panel-state">Loading repository files…</p> : null}
++      {isLoading ? <p className="panel-state">Loading repository files...</p> : null}
+       {!isLoading && errorMessage ? <p className="panel-state panel-state-error">{errorMessage}</p> : null}
+       {!isLoading && !errorMessage && files.length === 0 ? (
+         <p className="panel-state">No markdown files yet. Create one to start editing.</p>
+diff --git a/apps/desktop/src-tauri/src/git_layer.rs b/apps/desktop/src-tauri/src/git_layer.rs
+index f80086a08dd50d1938864ab82dfa7fbf2c439003..5dd357040d4fd71ff55c6e1214b8ddb8ac9b1793
+--- a/apps/desktop/src-tauri/src/git_layer.rs
++++ b/apps/desktop/src-tauri/src/git_layer.rs
+@@ -193,6 +193,19 @@
+     repo_info(&repo)
+ }
+ 
++pub fn repo_files(repo_path: &str) -> Result<Vec<String>, String> {
++    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
++    let repo_root = repo_root(&repo)?;
++
++    let mut files = Vec::new();
++    collect_markdown_files(&repo_root, &repo_root, &mut files)?;
++
++    files.sort();
++    files.dedup();
++
++    Ok(files)
++}
++
+ pub fn file_read(repo_path: &str, file_path: &str) -> Result<FileReadResponse, String> {
+     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+     let repo_root = repo_root(&repo)?;
+@@ -554,6 +567,68 @@
+     })
+ }
+ 
++fn collect_markdown_files(
++    repo_root: &Path,
++    current_dir: &Path,
++    files: &mut Vec<String>,
++) -> Result<(), String> {
++    let entries = fs::read_dir(current_dir).map_err(|error| {
++        format!(
++            "Failed to read directory {}: {error}",
++            current_dir.display()
++        )
++    })?;
++
++    for entry_result in entries {
++        let entry = entry_result.map_err(|error| {
++            format!(
++                "Failed to inspect directory entry in {}: {error}",
++                current_dir.display()
++            )
++        })?;
++
++        let path = entry.path();
++        let file_type = entry.file_type().map_err(|error| {
++            format!("Failed to inspect file type for {}: {error}", path.display())
++        })?;
++
++        if file_type.is_dir() {
++            if entry.file_name() == ".git" {
++                continue;
++            }
++
++            collect_markdown_files(repo_root, &path, files)?;
++            continue;
++        }
++
++        if !file_type.is_file() {
++            continue;
++        }
++
++        let is_markdown = path
++            .extension()
++            .and_then(|extension| extension.to_str())
++            .map(|extension| extension.eq_ignore_ascii_case("md"))
++            .unwrap_or(false);
++
++        if !is_markdown {
++            continue;
++        }
++
++        let relative_path = path.strip_prefix(repo_root).map_err(|error| {
++            format!(
++                "Failed to normalize file path {} relative to {}: {error}",
++                path.display(),
++                repo_root.display()
++            )
++        })?;
++
++        files.push(normalize_path_for_display(relative_path));
++    }
++
++    Ok(())
++}
++
+ fn repo_root(repo: &Repository) -> Result<PathBuf, String> {
+     if let Some(path) = repo.workdir() {
+         return Ok(path.to_path_buf());
+diff --git a/apps/desktop/src-tauri/src/lib.rs b/apps/desktop/src-tauri/src/lib.rs
+index 67e552a5f4e86cdf33c588bc00e6690fae5f837b..36502a2ecbb5e05cff57700f4fd3cb3689af31a8
+--- a/apps/desktop/src-tauri/src/lib.rs
++++ b/apps/desktop/src-tauri/src/lib.rs
+@@ -21,6 +21,11 @@
+ }
+ 
+ #[tauri::command]
++fn repo_files(repo_path: String) -> Result<Vec<String>, String> {
++    git_layer::repo_files(&repo_path)
++}
++
++#[tauri::command]
+ fn file_read(repo_path: String, file_path: String) -> Result<git_layer::FileReadResponse, String> {
+     git_layer::file_read(&repo_path, &file_path)
+ }
+@@ -67,6 +72,7 @@
+             healthcheck,
+             repo_init,
+             repo_open,
++            repo_files,
+             file_read,
+             file_write,
+             repo_status,
+diff --git a/apps/desktop/src-tauri/tests/git_layer_int.rs b/apps/desktop/src-tauri/tests/git_layer_int.rs
+index 7dc784e8a3820b5b62de715a3eae654898df3daa..fb230af5b892e20b86eeb240eaa14d4cf0327d16
+--- a/apps/desktop/src-tauri/tests/git_layer_int.rs
++++ b/apps/desktop/src-tauri/tests/git_layer_int.rs
+@@ -1,7 +1,7 @@
+ use git2::Repository;
+ use hyperdoc_desktop_lib::git_layer::{
+-    file_write, repo_commit, repo_init, repo_log, repo_open, repo_status, AutoCommitConfig,
+-    AutoCommitManager, AutoCommitOutcome,
++    file_write, repo_commit, repo_files, repo_init, repo_log, repo_open, repo_status,
++    AutoCommitConfig, AutoCommitManager, AutoCommitOutcome,
+ };
+ use std::fs;
+ use std::path::Path;
+@@ -137,6 +137,41 @@
+ }
+ 
+ #[test]
++fn repo_files_lists_markdown_files_from_nested_directories() {
++    let (_temp_dir, repo_path, manager) = init_repo();
++
++    file_write(
++        &repo_path,
++        "README.md",
++        "# Root doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write README");
++
++    file_write(
++        &repo_path,
++        "docs/spec.md",
++        "# Nested doc\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write nested markdown");
++
++    file_write(
++        &repo_path,
++        "docs/notes.txt",
++        "not markdown\n",
++        Some(disabled_auto_commit()),
++        &manager,
++    )
++    .expect("write non-markdown file");
++
++    let files = repo_files(&repo_path).expect("list repository files");
++    assert_eq!(files, vec![String::from("README.md"), String::from("docs/spec.md")]);
++}
++
++#[test]
+ fn save_debounce_creates_exactly_one_auto_commit_with_latest_content() {
+     let (_temp_dir, repo_path, manager) = init_repo();
+ 
+
