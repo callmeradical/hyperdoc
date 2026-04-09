@@ -711,3 +711,57 @@ Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-13.m
   - Useful context
   - Preventing focus steal on tab controls (`onMouseDown` preventDefault) reduces unintended editor state churn during tab switches.
 ---
+## [2026-04-09 18:15:07 EDT] - US-014: Add real-time collaboration with presence and offline merge
+Thread: 
+Run: 20260409-142043-1362 (iteration 14)
+Run log: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-14.log
+Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-14.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 9c09676 feat(collab): add realtime route and offline merge
+- Post-commit status: .ralph/runs/run-20260409-142043-1362-iter-14.log
+- Verification:
+  - Command: `npm run lint` -> PASS
+  - Command: `npm run typecheck` -> PASS
+  - Command: `npm run test:unit` -> PASS
+  - Command: `npm run test:integration` -> PASS
+  - Command: `npm run test:e2e` -> PASS
+  - Command: `cargo test` -> PASS
+  - Command: `cargo clippy -- -D warnings` -> PASS
+  - Command: `npm run build` -> PASS
+  - Command: `npm run build:desktop` -> PASS
+  - Command: `npm run test:installers` -> PASS
+  - Command: `HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev -- --host 127.0.0.1 --port 4174` -> PASS
+  - Command: `dev-browser automation` (join `/collab/us014-room`, two-client merge/presence validation, reconnect/offline queue validation) -> PASS
+- Files changed:
+  - apps/app-shell/src/App.tsx
+  - apps/app-shell/src/components/CollaborationSession.tsx
+  - apps/app-shell/src/styles.css
+  - apps/app-shell/src/vite-env.d.ts
+  - apps/app-shell/vite.config.ts
+  - apps/app-shell/package.json
+  - packages/editor/src/MarkdownEditor.tsx
+  - packages/editor/src/extensions.ts
+  - packages/editor/src/index.ts
+  - packages/sync/src/collaborationRuntime.ts
+  - packages/sync/src/index.ts
+  - packages/sync/src/sync.unit.test.ts
+  - packages/sync/package.json
+  - package-lock.json
+  - .ralph/activity.log
+- What was implemented
+  - Added route parsing and navigation for `/collab/:roomId`, including welcome/workspace entry points into collaboration sessions.
+  - Implemented a dedicated collaboration session UI that binds TipTap to Yjs over Hocuspocus, renders connection states (`connecting`, `connected`, `reconnecting`, `offline`), and shows online participants with labels/colors.
+  - Added remote cursor extension wiring and cursor label styling so collaborator cursor/presence metadata is visible in-editor.
+  - Added runtime sync logic in `@hyperdoc/sync` for offline operation tracking and reconnect gating before save/serialization.
+  - Save flow now waits for sync readiness (`waitForSynchronized`) before writing merged markdown to git-backed storage.
+  - Added sync unit tests for connection state resolution and offline queue behavior.
+  - Browser validated concurrent edits and presence in two clients (`tmp/us014-collab-merge-a.png`, `tmp/us014-collab-merge-b.png`) and reconnect safety with queued operations (`tmp/us014-collab-disconnected.png`, `tmp/us014-collab-reconnected.png`).
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Encapsulating websocket/awareness behavior in `packages/sync` keeps UI state updates deterministic and makes offline/reconnect logic unit-testable.
+  - Gotchas encountered
+  - Hocuspocus provider/server major versions must match for reliable transport state and sync behavior in local validation.
+  - Useful context
+  - Collaboration save should gate on sync readiness to avoid serializing stale local state before reconnect merges settle.
+---
