@@ -207,7 +207,7 @@
     {
       "id": "US-002",
       "title": "Implement core markdown WYSIWYG editor with roundtrip fidelity",
-      "status": "in_progress",
+      "status": "done",
       "dependsOn": [
         "US-001"
       ],
@@ -220,13 +220,13 @@
         "Negative case: unsupported syntax is preserved as source text rather than silently dropped or mutated."
       ],
       "startedAt": "2026-04-09T18:33:28.171023+00:00",
-      "completedAt": null,
-      "updatedAt": "2026-04-09T18:33:28.171232+00:00"
+      "completedAt": "2026-04-09T18:44:17.366455+00:00",
+      "updatedAt": "2026-04-09T18:44:17.366087+00:00"
     },
     {
       "id": "US-003",
       "title": "Deliver Rust git command layer and debounced auto-commit",
-      "status": "open",
+      "status": "in_progress",
       "dependsOn": [
         "US-001"
       ],
@@ -237,7 +237,10 @@
         "Add integration tests against temporary repositories for init, status, commit, and log responses.",
         "Example case: editing `README.md` and saving creates exactly one new commit after debounce interval with expected file diff.",
         "Negative case: when repository has merge conflict markers or detached HEAD state, auto-commit is blocked and user receives clear remediation message."
-      ]
+      ],
+      "startedAt": "2026-04-09T18:44:19.470960+00:00",
+      "completedAt": null,
+      "updatedAt": "2026-04-09T18:44:19.471553+00:00"
     },
     {
       "id": "US-004",

@@ -1,6 +1,7 @@
 # Activity Log
 
 ## Run Summary
+- 2026-04-09 14:44:17 | run=20260409-142043-1362 | iter=2 | mode=build | story=US-002 | duration=649s | status=success
 - 2026-04-09 14:33:25 | run=20260409-142043-1362 | iter=1 | mode=build | story=US-001 | duration=762s | status=success
 
 ## Events
@@ -18,3 +19,8 @@
 [2026-04-09 14:37:41] Implemented US-002 core editor package (TipTap config, markdown conversion, fixtures, app-shell wiring)
 [2026-04-09 14:41:20] Completed US-002 verification: full quality gates, dev startup, and browser UI check with screenshot
 [2026-04-09 14:43:34] Updated US-002 progress entry in .ralph/progress.md with commit and verification details
+[2026-04-09 14:44:17] ITERATION 2 end (duration=649s)
+[2026-04-09 14:44:19] ITERATION 3 start (mode=build story=US-003)
+[2026-04-09 14:44:35] Start US-003 iteration 3: guardrails/errors/PRD reviewed; auditing existing implementation
+[2026-04-09 14:50:03] Implemented US-003 Rust git command layer, debounced auto-commit workflow, blocker handling, and integration tests
+[2026-04-09 14:51:38] US-003 verification complete: full lint/typecheck/unit/integration/e2e/cargo/clippy/build/build-desktop/installers plus dev startup smoke check passed
