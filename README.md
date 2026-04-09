@@ -30,12 +30,15 @@ Install runtime dependencies for math and highlighted code blocks:
 ```bash
 npm install katex
 npm install shiki
+npm install mermaid js-yaml
 ```
 
 Asset wiring:
 
 - Import KaTeX styles once in the app entrypoint: `import 'katex/dist/katex.min.css';`.
-- `plugin-math`, `plugin-code-block`, and `plugin-emoji` are registered through `@hyperdoc/plugin-host` from `@hyperdoc/editor`.
+- `plugin-math`, `plugin-code-block`, `plugin-emoji`, `plugin-mermaid`, and `plugin-frontmatter` are registered through `@hyperdoc/plugin-host` from `@hyperdoc/editor`.
+- Mermaid rendering is initialized lazily at runtime by `plugin-mermaid` with `securityLevel: 'strict'` and `startOnLoad: false`.
+- Front matter parsing uses `js-yaml` validation; malformed YAML and invalid Mermaid fences are surfaced as recoverable parse errors while raw markdown is preserved through source fallback.
 - Emoji picker/autocomplete and image paste/drag-drop flows use browser-native APIs (`File`, `ClipboardEvent`, and drag/drop data transfer), so no additional package installation commands are required for these US-010 utilities.
 
 ## Core quality gates

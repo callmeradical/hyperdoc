@@ -30,6 +30,8 @@ describe('core markdown TipTap configuration', () => {
     expect(schema.nodes.tableRow).toBeDefined();
     expect(schema.nodes.tableHeader).toBeDefined();
     expect(schema.nodes.tableCell).toBeDefined();
+    expect(schema.nodes.mermaidDiagram).toBeDefined();
+    expect(schema.nodes.frontMatterBlock).toBeDefined();
 
     expect(schema.marks.bold).toBeDefined();
     expect(schema.marks.italic).toBeDefined();

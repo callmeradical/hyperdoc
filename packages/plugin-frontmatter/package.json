@@ -1,0 +1,14 @@
+{
+  "name": "@hyperdoc/plugin-frontmatter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@hyperdoc/plugin-host": "file:../plugin-host",
+    "@tiptap/core": "^2.26.3",
+    "js-yaml": "^4.1.1",
+    "turndown": "^7.2.1"
+  },
+  "main": "src/index.ts",
+  "types": "src/index.ts"
+}

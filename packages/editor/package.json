@@ -6,7 +6,9 @@
   "dependencies": {
     "@hyperdoc/plugin-code-block": "file:../plugin-code-block",
     "@hyperdoc/plugin-emoji": "file:../plugin-emoji",
+    "@hyperdoc/plugin-frontmatter": "file:../plugin-frontmatter",
     "@hyperdoc/plugin-host": "file:../plugin-host",
+    "@hyperdoc/plugin-mermaid": "file:../plugin-mermaid",
     "@hyperdoc/plugin-math": "file:../plugin-math",
     "@tiptap/core": "^2.26.3",
     "@tiptap/extension-image": "^2.26.3",

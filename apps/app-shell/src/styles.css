@@ -364,6 +364,12 @@ p {
   gap: 0.45rem;
 }
 
+.hyperdoc-table-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
 .hyperdoc-editor-tool {
   background: var(--surface-panel-strong);
   color: var(--ink-700);
@@ -382,6 +388,10 @@ p {
   border-color: #7dcfbe;
   background: var(--accent-100);
   color: var(--ink-900);
+}
+
+.hyperdoc-table-tool:disabled {
+  opacity: 0.55;
 }
 
 .hyperdoc-emoji-picker {
@@ -605,6 +615,51 @@ p {
   color: #ebf2f8;
   padding: 0.6rem;
   font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
+}
+
+.hyperdoc-mermaid-node,
+.hyperdoc-frontmatter-node {
+  border: 1px solid var(--line-200);
+  border-radius: 0.7rem;
+  background: var(--surface-panel-strong);
+  padding: 0.6rem;
+  margin: 0.55rem 0;
+}
+
+.hyperdoc-mermaid-title,
+.hyperdoc-frontmatter-title {
+  margin: 0 0 0.45rem;
+  color: var(--ink-700);
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.hyperdoc-mermaid-preview svg {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+}
+
+.hyperdoc-mermaid-source,
+.hyperdoc-frontmatter-content {
+  margin: 0;
+  border: 1px solid var(--line-200);
+  border-radius: 0.55rem;
+  padding: 0.55rem 0.6rem;
+  background: #f8fbff;
+  color: var(--ink-700);
+  font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
+  font-size: 0.84rem;
+  white-space: pre-wrap;
+}
+
+.hyperdoc-mermaid-error {
+  margin: 0.45rem 0 0;
+  color: #a43b4f;
+  font-size: 0.82rem;
+  font-weight: 600;
 }
 
 .hyperdoc-editor-shell-mode-focus .hyperdoc-editor-content {

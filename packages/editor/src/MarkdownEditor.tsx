@@ -11,6 +11,7 @@ import {
 } from 'react';
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
+import { CellSelection, moveTableColumn, selectedRect } from '@tiptap/pm/tables';
 import { EditorContent, useEditor } from '@tiptap/react';
 import {
   findEmojiAutocompleteMatch,
@@ -77,6 +78,20 @@ interface EmojiAutocompleteState {
   activeIndex: number;
 }
 
+type TableActionId =
+  | 'addRowAfter'
+  | 'deleteRow'
+  | 'addColumnAfter'
+  | 'deleteColumn'
+  | 'moveColumnLeft'
+  | 'moveColumnRight';
+
+interface TableActionDefinition {
+  id: TableActionId;
+  label: string;
+  shortcutHint?: string;
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
@@ -105,6 +120,105 @@ function mapMarkdownOffsetToEditorPosition(
 
   const ratio = clamp(markdownOffset / markdownLength, 0, 1);
   return clamp(Math.round(ratio * editorContentSize), 1, Math.max(editorContentSize - 1, 1));
+}
+
+const tableActionDefinitions: readonly TableActionDefinition[] = [
+  { id: 'addRowAfter', label: 'Add Row' },
+  { id: 'deleteRow', label: 'Delete Row' },
+  { id: 'addColumnAfter', label: 'Add Column' },
+  { id: 'deleteColumn', label: 'Delete Column' },
+  { id: 'moveColumnLeft', label: 'Move Column Left', shortcutHint: 'Alt+Shift+Left' },
+  { id: 'moveColumnRight', label: 'Move Column Right', shortcutHint: 'Alt+Shift+Right' }
+];
+
+function getSelectedTableRect(editor: Editor): ReturnType<typeof selectedRect> | null {
+  try {
+    return selectedRect(editor.state);
+  } catch {
+    return null;
+  }
+}
+
+function canMoveSelectedTableColumn(editor: Editor, direction: 'left' | 'right'): boolean {
+  const tableRect = getSelectedTableRect(editor);
+  if (!tableRect) {
+    return false;
+  }
+
+  const from = tableRect.left;
+  const to = direction === 'left' ? from - 1 : from + 1;
+
+  if (to < 0 || to >= tableRect.map.width) {
+    return false;
+  }
+
+  return moveTableColumn({ from, to, select: true })(editor.state);
+}
+
+function executeTableAction(editor: Editor, actionId: TableActionId): boolean {
+  switch (actionId) {
+    case 'addRowAfter':
+      return editor.chain().focus().addRowAfter().run();
+    case 'deleteRow':
+      return editor.chain().focus().deleteRow().run();
+    case 'addColumnAfter':
+      return editor.chain().focus().addColumnAfter().run();
+    case 'deleteColumn':
+      return editor.chain().focus().deleteColumn().run();
+    case 'moveColumnLeft':
+    case 'moveColumnRight': {
+      const tableRect = getSelectedTableRect(editor);
+      if (!tableRect) {
+        return false;
+      }
+
+      const from = tableRect.left;
+      const to = actionId === 'moveColumnLeft' ? from - 1 : from + 1;
+      if (to < 0 || to >= tableRect.map.width) {
+        return false;
+      }
+
+      const firstColumnCell = tableRect.map.positionAt(0, from, tableRect.table);
+      const lastColumnCell = tableRect.map.positionAt(
+        tableRect.map.height - 1,
+        from,
+        tableRect.table
+      );
+
+      const firstCellPosition = editor.state.doc.resolve(tableRect.tableStart + firstColumnCell);
+      const lastCellPosition = editor.state.doc.resolve(tableRect.tableStart + lastColumnCell);
+      const columnSelection = CellSelection.colSelection(lastCellPosition, firstCellPosition);
+      editor.view.dispatch(editor.state.tr.setSelection(columnSelection));
+
+      return moveTableColumn({
+        from,
+        to,
+        select: true,
+        pos: tableRect.tableStart + 1
+      })(editor.state, editor.view.dispatch);
+    }
+    default:
+      return false;
+  }
+}
+
+function isTableActionEnabled(editor: Editor, actionId: TableActionId): boolean {
+  switch (actionId) {
+    case 'addRowAfter':
+      return editor.can().chain().focus().addRowAfter().run();
+    case 'deleteRow':
+      return editor.can().chain().focus().deleteRow().run();
+    case 'addColumnAfter':
+      return editor.can().chain().focus().addColumnAfter().run();
+    case 'deleteColumn':
+      return editor.can().chain().focus().deleteColumn().run();
+    case 'moveColumnLeft':
+      return canMoveSelectedTableColumn(editor, 'left');
+    case 'moveColumnRight':
+      return canMoveSelectedTableColumn(editor, 'right');
+    default:
+      return false;
+  }
 }
 
 function getActiveBlockElement(editor: Editor): HTMLElement | null {
@@ -244,10 +358,18 @@ export function MarkdownEditor({
   const sourceSelectionNeedsRestoreRef = useRef(false);
   const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const sourceMarkdownRef = useRef(markdown);
+  const lastTableSelectionPosRef = useRef<number | null>(null);
   const editorRef = useRef<Editor | null>(null);
   const emojiAutocompleteRef = useRef<EmojiAutocompleteState | null>(null);
 
-  const [warningMessage, setWarningMessage] = useState<string | null>(null);
+  const initialMarkdownState = currentMarkdownRef.current ?? markdownToEditorState(markdown);
+  if (currentMarkdownRef.current === null) {
+    currentMarkdownRef.current = initialMarkdownState;
+  }
+
+  const [warningMessage, setWarningMessage] = useState<string | null>(
+    initialMarkdownState.parseErrors[0] ?? null
+  );
   const [sourceMarkdown, setSourceMarkdown] = useState(markdown);
   const [emojiAutocomplete, setEmojiAutocomplete] = useState<EmojiAutocompleteState | null>(null);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
@@ -259,10 +381,6 @@ export function MarkdownEditor({
   onChangeRef.current = onChange;
   onImageFileInsertRef.current = onImageFileInsert;
   emojiAutocompleteRef.current = emojiAutocomplete;
-
-  if (currentMarkdownRef.current === null) {
-    currentMarkdownRef.current = markdownToEditorState(markdown);
-  }
 
   const refreshModeDecorations = useCallback((editorInstance: Editor) => {
     const activeMode = modeRef.current;
@@ -409,11 +527,17 @@ export function MarkdownEditor({
       forceToolbarRefresh();
       refreshModeDecorations(editorInstance);
       syncEmojiAutocomplete(editorInstance);
+      if (getSelectedTableRect(editorInstance)) {
+        lastTableSelectionPosRef.current = editorInstance.state.selection.from;
+      }
     },
     onTransaction: ({ editor: editorInstance }) => {
       forceToolbarRefresh();
       refreshModeDecorations(editorInstance);
       syncEmojiAutocomplete(editorInstance);
+      if (getSelectedTableRect(editorInstance)) {
+        lastTableSelectionPosRef.current = editorInstance.state.selection.from;
+      }
     },
     onUpdate: ({ editor: editorInstance }) => {
       const nextMarkdown = editorStateToMarkdown(editorInstance.getJSON());
@@ -475,6 +599,7 @@ export function MarkdownEditor({
     sourceMarkdownRef.current = markdown;
     lastSyncedMarkdownRef.current = markdown;
     setSourceMarkdown(markdown);
+    setWarningMessage(nextState.parseErrors[0] ?? null);
 
     editor.commands.setContent(nextState.content, false);
     refreshModeDecorations(editor);
@@ -523,6 +648,7 @@ export function MarkdownEditor({
 
         currentMarkdownRef.current = nextState;
         lastSyncedMarkdownRef.current = nextMarkdown;
+        setWarningMessage(nextState.parseErrors[0] ?? null);
 
         editor.commands.setContent(nextState.content, false);
 
@@ -658,6 +784,28 @@ export function MarkdownEditor({
         }
       }
 
+      const hasTableSelection = getSelectedTableRect(editor) !== null;
+      const isTableReorderShortcut =
+        hasTableSelection &&
+        event.altKey &&
+        event.shiftKey &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        (event.key === 'ArrowLeft' || event.key === 'ArrowRight');
+
+      if (isTableReorderShortcut) {
+        const actionId = event.key === 'ArrowLeft' ? 'moveColumnLeft' : 'moveColumnRight';
+        const moved = executeTableAction(editor, actionId);
+
+        event.preventDefault();
+        if (moved) {
+          setWarningMessage(null);
+        } else {
+          setWarningMessage('Cannot move the selected column further in that direction.');
+        }
+        return;
+      }
+
       dispatchEditorShortcut(event, {
         platform,
         executeCommand,
@@ -701,6 +849,44 @@ export function MarkdownEditor({
       executeCommand(commandId);
     },
     [executeCommand]
+  );
+
+  const handleTableAction = useCallback(
+    (actionId: TableActionId) => {
+      if (!editor) {
+        return;
+      }
+
+      if (!getSelectedTableRect(editor) && lastTableSelectionPosRef.current !== null) {
+        try {
+          const resolvedPosition = clamp(
+            lastTableSelectionPosRef.current,
+            1,
+            Math.max(editor.state.doc.content.size, 1)
+          );
+          const restoredSelection = TextSelection.near(editor.state.doc.resolve(resolvedPosition));
+          editor.view.dispatch(editor.state.tr.setSelection(restoredSelection));
+        } catch {
+          // Ignore invalid stale table positions and continue with default handling.
+        }
+      }
+
+      const handled = executeTableAction(editor, actionId);
+      if (handled) {
+        if (getSelectedTableRect(editor)) {
+          lastTableSelectionPosRef.current = editor.state.selection.from;
+        }
+        setWarningMessage(null);
+        return;
+      }
+
+      if (actionId === 'moveColumnLeft' || actionId === 'moveColumnRight') {
+        setWarningMessage('Select a table column that can be moved in that direction.');
+      } else {
+        setWarningMessage('Place your cursor inside a table cell to use table controls.');
+      }
+    },
+    [editor]
   );
 
   const handleToggleEmojiPicker = useCallback(() => {
@@ -763,6 +949,7 @@ export function MarkdownEditor({
   );
 
   const toolbarCommands = getToolbarCommands();
+  const tableControlsVisible = Boolean(editor && getSelectedTableRect(editor));
   const shellClassName = `hyperdoc-editor-shell hyperdoc-editor-shell-mode-${mode}`;
 
   if (mode === 'source') {
@@ -821,6 +1008,31 @@ export function MarkdownEditor({
           Emoji
         </button>
       </nav>
+
+      {tableControlsVisible ? (
+        <section className="hyperdoc-table-controls" aria-label="Table editing controls">
+          {tableActionDefinitions.map((action) => {
+            const enabled = editor ? isTableActionEnabled(editor, action.id) : false;
+            const title = action.shortcutHint ? `${action.label} (${action.shortcutHint})` : action.label;
+
+            return (
+              <button
+                key={action.id}
+                type="button"
+                className="hyperdoc-editor-tool hyperdoc-table-tool"
+                title={title}
+                disabled={!enabled}
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                }}
+                onClick={() => handleTableAction(action.id)}
+              >
+                {action.label}
+              </button>
+            );
+          })}
+        </section>
+      ) : null}
 
       {emojiPickerOpen ? (
         <section className="hyperdoc-emoji-picker" aria-label="Emoji picker">

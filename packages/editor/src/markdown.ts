@@ -2,6 +2,16 @@ import type { JSONContent } from '@tiptap/core';
 import { generateHTML, generateJSON } from '@tiptap/html';
 import MarkdownIt from 'markdown-it';
 import TurndownService from 'turndown';
+import {
+  createFrontMatterHtml,
+  extractDocumentFrontMatter,
+  installFrontMatterTurndownRules
+} from '@hyperdoc/plugin-frontmatter';
+import {
+  collectInvalidMermaidSyntaxErrors,
+  installMermaidMarkdownIt,
+  installMermaidTurndownRules
+} from '@hyperdoc/plugin-mermaid';
 import { installMathMarkdownIt, installMathTurndownRules } from '@hyperdoc/plugin-math';
 import { gfm } from 'turndown-plugin-gfm';
 import { coreMarkdownExtensions } from './extensions';
@@ -14,6 +24,7 @@ const markdownParser = new MarkdownIt({
   breaks: false
 });
 installMathMarkdownIt(markdownParser);
+installMermaidMarkdownIt(markdownParser);
 
 const markdownSerializer = new TurndownService({
   headingStyle: 'atx',
@@ -24,6 +35,8 @@ const markdownSerializer = new TurndownService({
 });
 
 installMathTurndownRules(markdownSerializer);
+installMermaidTurndownRules(markdownSerializer);
+installFrontMatterTurndownRules(markdownSerializer);
 markdownSerializer.use(gfm);
 
 const unsupportedSyntaxPatterns: RegExp[] = [
@@ -34,15 +47,17 @@ const unsupportedSyntaxPatterns: RegExp[] = [
 export interface MarkdownEditorState {
   content: JSONContent;
   isSourceFallback: boolean;
+  parseErrors: string[];
 }
 
 export function hasUnsupportedMarkdownSyntax(markdown: string): boolean {
   return unsupportedSyntaxPatterns.some((pattern) => pattern.test(markdown));
 }
 
-function createSourceFallbackState(markdown: string): MarkdownEditorState {
+function createSourceFallbackState(markdown: string, parseErrors: string[] = []): MarkdownEditorState {
   return {
     isSourceFallback: true,
+    parseErrors,
     content: {
       type: 'doc',
       content: [
@@ -70,9 +85,24 @@ export function markdownToEditorState(markdown: string): MarkdownEditorState {
     return createSourceFallbackState(markdown);
   }
 
+  const frontMatterExtraction = extractDocumentFrontMatter(markdown);
+  if (frontMatterExtraction.kind === 'invalid') {
+    return createSourceFallbackState(markdown, [frontMatterExtraction.errorMessage]);
+  }
+
+  const mermaidSyntaxErrors = collectInvalidMermaidSyntaxErrors(markdown);
+  if (mermaidSyntaxErrors.length > 0) {
+    return createSourceFallbackState(markdown, mermaidSyntaxErrors);
+  }
+
+  const bodyMarkdown = frontMatterExtraction.body;
+  const frontMatterHtml =
+    frontMatterExtraction.kind === 'valid' ? `${createFrontMatterHtml(frontMatterExtraction.raw)}\n` : '';
+
   return {
     isSourceFallback: false,
-    content: generateJSON(markdownParser.render(markdown), coreMarkdownExtensions)
+    parseErrors: [],
+    content: generateJSON(`${frontMatterHtml}${markdownParser.render(bodyMarkdown)}`, coreMarkdownExtensions)
   };
 }
 
