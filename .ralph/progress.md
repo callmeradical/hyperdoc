@@ -604,3 +604,51 @@ Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-11.m
   - Useful context
   - Front matter should be parsed only at top-of-document and treated as recoverable metadata; when invalid, preserving raw text with surfaced parse diagnostics prevents destructive editing.
 ---
+## [2026-04-09 17:38:58 EDT] - US-012: Expand git workflows: clone, push/pull, branches, log, diff
+Thread: 
+Run: 20260409-142043-1362 (iteration 12)
+Run log: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-12.log
+Run summary: /Users/lars/hyperdoc/.ralph/runs/run-20260409-142043-1362-iter-12.md
+- Guardrails reviewed: yes
+- No-commit run: false
+- Commit: 8d4a278 feat(git-workflow): expand clone sync and history
+- Post-commit status: .ralph/runs/run-20260409-142043-1362-iter-12.log
+- Verification:
+  - Command: `npm run lint` -> PASS
+  - Command: `npm run typecheck` -> PASS
+  - Command: `npm run test:unit` -> PASS
+  - Command: `npm run test:integration` -> PASS
+  - Command: `npm run test:e2e` -> PASS
+  - Command: `cargo test` -> PASS
+  - Command: `cargo clippy -- -D warnings` -> PASS
+  - Command: `npm run build` -> PASS
+  - Command: `npm run build:desktop` -> PASS
+  - Command: `npm run test:installers` -> PASS
+  - Command: `HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev` -> PASS
+  - Command: `dev-browser automation` (clone flow, history route rendering, branch create/switch, push/pull actions) -> PASS
+- Files changed:
+  - apps/desktop/src-tauri/src/git_layer.rs
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/tests/git_layer_int.rs
+  - apps/app-shell/src/gitClient.ts
+  - apps/app-shell/src/App.tsx
+  - apps/app-shell/src/styles.css
+  - apps/app-shell/src/components/BranchSwitcher.tsx
+  - apps/app-shell/src/components/CommitList.tsx
+  - apps/app-shell/src/components/DiffViewer.tsx
+  - .ralph/runs/us012-history-ui.png
+  - .ralph/activity.log
+- What was implemented
+  - Added Rust git workflow commands for repository clone, branch list/create/switch, push, pull, file-level log, and file-level diff, including structured non-fast-forward push rejection remediation.
+  - Exposed all new git commands over Tauri IPC and expanded Rust integration tests to validate clone + branch workflow, push/pull between two local clones, and non-fast-forward rejection without local commit loss.
+  - Replaced welcome clone placeholder with a real clone action in the app shell and expanded `gitClient` (Tauri + mock) to support clone/sync/branch/history APIs.
+  - Added route `/repo/:repoId/history/:filePath` with `BranchSwitcher`, `CommitList`, and `DiffViewer` components that cover loading, empty, and error states.
+  - Added workspace UI actions for manual commit, push/pull, branch create/switch/list, and history navigation for the active file.
+- **Learnings for future iterations:**
+  - Patterns discovered
+  - Returning structured sync statuses from Rust (`rejected_non_fast_forward`, remediation text) simplified deterministic UI handling for negative push paths.
+  - Gotchas encountered
+  - `git2` push rejection text varies by transport; non-fast-forward detection needed broader pattern matching to reliably map to remediation UX.
+  - Useful context
+  - Browser verification in mock mode confirmed the history route component contract and branch controls while Rust integration tests validated actual git semantics.
+---
