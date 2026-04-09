@@ -1,3 +1,10 @@
-export function createEditorDescriptor(filePath: string): string {
-  return `editor:${filePath}`;
-}
+export { createCoreMarkdownExtensions, coreMarkdownExtensions } from './extensions';
+export { MarkdownEditor } from './MarkdownEditor';
+export type { MarkdownEditorProps } from './MarkdownEditor';
+export {
+  editorStateToMarkdown,
+  hasUnsupportedMarkdownSyntax,
+  markdownToEditorState,
+  roundtripMarkdown
+} from './markdown';
+export type { MarkdownEditorState } from './markdown';

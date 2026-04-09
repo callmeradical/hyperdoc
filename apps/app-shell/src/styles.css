@@ -9,10 +9,48 @@ body {
 }
 
 main {
-  max-width: 720px;
-  margin: 4rem auto;
+  max-width: 900px;
+  margin: 2rem auto;
   padding: 2rem;
-  background: rgba(255, 255, 255, 0.75);
+  background: rgba(255, 255, 255, 0.8);
   border: 1px solid #d4e3dc;
   border-radius: 1rem;
+}
+
+h1 {
+  margin-top: 0;
+}
+
+.hyperdoc-editor-content {
+  min-height: 280px;
+  margin: 1rem 0;
+  padding: 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid #c4d6ce;
+  background: #ffffff;
+  outline: none;
+}
+
+button {
+  border: 0;
+  border-radius: 999px;
+  padding: 0.6rem 1rem;
+  background: #1f6f53;
+  color: #ffffff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid #d4e3dc;
+  background: #f8fcfa;
 }

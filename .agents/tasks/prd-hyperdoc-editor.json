@@ -190,7 +190,7 @@
     {
       "id": "US-001",
       "title": "Scaffold monorepo and desktop runtime foundation",
-      "status": "in_progress",
+      "status": "done",
       "dependsOn": [],
       "description": "As a maintainer, I want a reproducible project scaffold for Tauri + React + TypeScript so that all later stories build on stable tooling.",
       "acceptanceCriteria": [
@@ -201,13 +201,13 @@
         "Negative case: if required environment variables or toolchain versions are absent, startup fails with actionable error output and non-zero exit."
       ],
       "startedAt": "2026-04-09T18:20:43.683315+00:00",
-      "completedAt": null,
-      "updatedAt": "2026-04-09T18:20:43.683476+00:00"
+      "completedAt": "2026-04-09T18:33:26.078051+00:00",
+      "updatedAt": "2026-04-09T18:33:26.077695+00:00"
     },
     {
       "id": "US-002",
       "title": "Implement core markdown WYSIWYG editor with roundtrip fidelity",
-      "status": "open",
+      "status": "in_progress",
       "dependsOn": [
         "US-001"
       ],
@@ -218,7 +218,10 @@
         "Expose editor component API to load markdown string and emit updated markdown on save.",
         "Example case: fixture containing headings, nested lists, fenced code block, and table roundtrips with no loss of content semantics.",
         "Negative case: unsupported syntax is preserved as source text rather than silently dropped or mutated."
-      ]
+      ],
+      "startedAt": "2026-04-09T18:33:28.171023+00:00",
+      "completedAt": null,
+      "updatedAt": "2026-04-09T18:33:28.171232+00:00"
     },
     {
       "id": "US-003",

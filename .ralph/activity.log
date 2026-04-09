@@ -1,6 +1,7 @@
 # Activity Log
 
 ## Run Summary
+- 2026-04-09 14:33:25 | run=20260409-142043-1362 | iter=1 | mode=build | story=US-001 | duration=762s | status=success
 
 ## Events
 
@@ -11,3 +12,8 @@
 [2026-04-09 14:24:02] US-001 major change: scaffolded npm workspaces, React app shell, TS module packages, and Rust Tauri backend foundation with scripts/docs.
 [2026-04-09 14:31:43] US-001 verification complete: full quality-gate suite passed, startup negative/positive checks validated, browser verification passed with screenshot.
 [2026-04-09 14:32:54] US-001 progress updated: appended run summary, verification outcomes, and commit metadata to .ralph/progress.md.
+[2026-04-09 14:33:25] ITERATION 1 end (duration=762s)
+[2026-04-09 14:33:28] ITERATION 2 start (mode=build story=US-002)
+[2026-04-09 14:33:41] Start US-002 iteration 2: reviewing guardrails, errors, and PRD context
+[2026-04-09 14:37:41] Implemented US-002 core editor package (TipTap config, markdown conversion, fixtures, app-shell wiring)
+[2026-04-09 14:41:20] Completed US-002 verification: full quality gates, dev startup, and browser UI check with screenshot
