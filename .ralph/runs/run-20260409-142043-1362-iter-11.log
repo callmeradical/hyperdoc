@@ -123708,3 +123708,1673 @@ index f70edca45da11954b81e9230da88316417794e46..bc6ec7f9ec9510376a1448b43e6743d2
 
 codex
 The remaining diff is limited to Ralph run/progress/activity logs; no new executable code paths were added, so security/performance/regression risk from this final delta is minimal. I’m staging all remaining files and creating the final conventional commit now.
+exec
+/bin/zsh -lc 'git add -A && git commit -m "chore(ralph): record us-011 run artifacts"' in /Users/lars/hyperdoc
+ succeeded in 120ms:
+[main 0b967b7] chore(ralph): record us-011 run artifacts
+ 3 files changed, 11739 insertions(+)
+
+diff --git a/README.md b/README.md
+index 95460ffb7b2400991a3b699a66743472ced226ad..688aea152ce8234c8eff07880cff3458e204ecf9
+--- a/README.md
++++ b/README.md
+@@ -30,12 +30,15 @@
+ ```bash
+ npm install katex
+ npm install shiki
++npm install mermaid js-yaml
+ ```
+ 
+ Asset wiring:
+ 
+ - Import KaTeX styles once in the app entrypoint: `import 'katex/dist/katex.min.css';`.
+-- `plugin-math`, `plugin-code-block`, and `plugin-emoji` are registered through `@hyperdoc/plugin-host` from `@hyperdoc/editor`.
++- `plugin-math`, `plugin-code-block`, `plugin-emoji`, `plugin-mermaid`, and `plugin-frontmatter` are registered through `@hyperdoc/plugin-host` from `@hyperdoc/editor`.
++- Mermaid rendering is initialized lazily at runtime by `plugin-mermaid` with `securityLevel: 'strict'` and `startOnLoad: false`.
++- Front matter parsing uses `js-yaml` validation; malformed YAML and invalid Mermaid fences are surfaced as recoverable parse errors while raw markdown is preserved through source fallback.
+ - Emoji picker/autocomplete and image paste/drag-drop flows use browser-native APIs (`File`, `ClipboardEvent`, and drag/drop data transfer), so no additional package installation commands are required for these US-010 utilities.
+ 
+ ## Core quality gates
+diff --git a/apps/app-shell/src/styles.css b/apps/app-shell/src/styles.css
+index 1ac5dcb3c95f2e1dc5f9c59ebe94bd9a1c939ead..6db839e98496ec6228601e1d471aae098b98f237
+--- a/apps/app-shell/src/styles.css
++++ b/apps/app-shell/src/styles.css
+@@ -364,6 +364,12 @@
+   gap: 0.45rem;
+ }
+ 
++.hyperdoc-table-controls {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 0.45rem;
++}
++
+ .hyperdoc-editor-tool {
+   background: var(--surface-panel-strong);
+   color: var(--ink-700);
+@@ -384,6 +390,10 @@
+   color: var(--ink-900);
+ }
+ 
++.hyperdoc-table-tool:disabled {
++  opacity: 0.55;
++}
++
+ .hyperdoc-emoji-picker {
+   display: grid;
+   gap: 0.5rem;
+@@ -607,6 +617,51 @@
+   font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
+ }
+ 
++.hyperdoc-mermaid-node,
++.hyperdoc-frontmatter-node {
++  border: 1px solid var(--line-200);
++  border-radius: 0.7rem;
++  background: var(--surface-panel-strong);
++  padding: 0.6rem;
++  margin: 0.55rem 0;
++}
++
++.hyperdoc-mermaid-title,
++.hyperdoc-frontmatter-title {
++  margin: 0 0 0.45rem;
++  color: var(--ink-700);
++  font-size: 0.82rem;
++  font-weight: 600;
++  text-transform: uppercase;
++  letter-spacing: 0.04em;
++}
++
++.hyperdoc-mermaid-preview svg {
++  width: 100%;
++  max-width: 100%;
++  height: auto;
++}
++
++.hyperdoc-mermaid-source,
++.hyperdoc-frontmatter-content {
++  margin: 0;
++  border: 1px solid var(--line-200);
++  border-radius: 0.55rem;
++  padding: 0.55rem 0.6rem;
++  background: #f8fbff;
++  color: var(--ink-700);
++  font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
++  font-size: 0.84rem;
++  white-space: pre-wrap;
++}
++
++.hyperdoc-mermaid-error {
++  margin: 0.45rem 0 0;
++  color: #a43b4f;
++  font-size: 0.82rem;
++  font-weight: 600;
++}
++
+ .hyperdoc-editor-shell-mode-focus .hyperdoc-editor-content {
+   position: relative;
+ }
+diff --git a/packages/editor/package.json b/packages/editor/package.json
+index 7f6c8133418b283ebc2e82a6372400459660503f..bf75911a933aff5faee5276a154e12205cf6af69
+--- a/packages/editor/package.json
++++ b/packages/editor/package.json
+@@ -6,7 +6,9 @@
+   "dependencies": {
+     "@hyperdoc/plugin-code-block": "file:../plugin-code-block",
+     "@hyperdoc/plugin-emoji": "file:../plugin-emoji",
++    "@hyperdoc/plugin-frontmatter": "file:../plugin-frontmatter",
+     "@hyperdoc/plugin-host": "file:../plugin-host",
++    "@hyperdoc/plugin-mermaid": "file:../plugin-mermaid",
+     "@hyperdoc/plugin-math": "file:../plugin-math",
+     "@tiptap/core": "^2.26.3",
+     "@tiptap/extension-image": "^2.26.3",
+diff --git a/packages/editor/src/MarkdownEditor.tsx b/packages/editor/src/MarkdownEditor.tsx
+index 08a03a9dd22f61ceef7f825f7d59eb99728c2327..ea6f55638f7db37538ae2521a7bc4fa07f605c85
+--- a/packages/editor/src/MarkdownEditor.tsx
++++ b/packages/editor/src/MarkdownEditor.tsx
+@@ -11,6 +11,7 @@
+ } from 'react';
+ import type { Editor } from '@tiptap/core';
+ import { TextSelection } from '@tiptap/pm/state';
++import { CellSelection, moveTableColumn, selectedRect } from '@tiptap/pm/tables';
+ import { EditorContent, useEditor } from '@tiptap/react';
+ import {
+   findEmojiAutocompleteMatch,
+@@ -77,6 +78,20 @@
+   activeIndex: number;
+ }
+ 
++type TableActionId =
++  | 'addRowAfter'
++  | 'deleteRow'
++  | 'addColumnAfter'
++  | 'deleteColumn'
++  | 'moveColumnLeft'
++  | 'moveColumnRight';
++
++interface TableActionDefinition {
++  id: TableActionId;
++  label: string;
++  shortcutHint?: string;
++}
++
+ function clamp(value: number, min: number, max: number): number {
+   return Math.min(Math.max(value, min), max);
+ }
+@@ -107,6 +122,105 @@
+   return clamp(Math.round(ratio * editorContentSize), 1, Math.max(editorContentSize - 1, 1));
+ }
+ 
++const tableActionDefinitions: readonly TableActionDefinition[] = [
++  { id: 'addRowAfter', label: 'Add Row' },
++  { id: 'deleteRow', label: 'Delete Row' },
++  { id: 'addColumnAfter', label: 'Add Column' },
++  { id: 'deleteColumn', label: 'Delete Column' },
++  { id: 'moveColumnLeft', label: 'Move Column Left', shortcutHint: 'Alt+Shift+Left' },
++  { id: 'moveColumnRight', label: 'Move Column Right', shortcutHint: 'Alt+Shift+Right' }
++];
++
++function getSelectedTableRect(editor: Editor): ReturnType<typeof selectedRect> | null {
++  try {
++    return selectedRect(editor.state);
++  } catch {
++    return null;
++  }
++}
++
++function canMoveSelectedTableColumn(editor: Editor, direction: 'left' | 'right'): boolean {
++  const tableRect = getSelectedTableRect(editor);
++  if (!tableRect) {
++    return false;
++  }
++
++  const from = tableRect.left;
++  const to = direction === 'left' ? from - 1 : from + 1;
++
++  if (to < 0 || to >= tableRect.map.width) {
++    return false;
++  }
++
++  return moveTableColumn({ from, to, select: true })(editor.state);
++}
++
++function executeTableAction(editor: Editor, actionId: TableActionId): boolean {
++  switch (actionId) {
++    case 'addRowAfter':
++      return editor.chain().focus().addRowAfter().run();
++    case 'deleteRow':
++      return editor.chain().focus().deleteRow().run();
++    case 'addColumnAfter':
++      return editor.chain().focus().addColumnAfter().run();
++    case 'deleteColumn':
++      return editor.chain().focus().deleteColumn().run();
++    case 'moveColumnLeft':
++    case 'moveColumnRight': {
++      const tableRect = getSelectedTableRect(editor);
++      if (!tableRect) {
++        return false;
++      }
++
++      const from = tableRect.left;
++      const to = actionId === 'moveColumnLeft' ? from - 1 : from + 1;
++      if (to < 0 || to >= tableRect.map.width) {
++        return false;
++      }
++
++      const firstColumnCell = tableRect.map.positionAt(0, from, tableRect.table);
++      const lastColumnCell = tableRect.map.positionAt(
++        tableRect.map.height - 1,
++        from,
++        tableRect.table
++      );
++
++      const firstCellPosition = editor.state.doc.resolve(tableRect.tableStart + firstColumnCell);
++      const lastCellPosition = editor.state.doc.resolve(tableRect.tableStart + lastColumnCell);
++      const columnSelection = CellSelection.colSelection(lastCellPosition, firstCellPosition);
++      editor.view.dispatch(editor.state.tr.setSelection(columnSelection));
++
++      return moveTableColumn({
++        from,
++        to,
++        select: true,
++        pos: tableRect.tableStart + 1
++      })(editor.state, editor.view.dispatch);
++    }
++    default:
++      return false;
++  }
++}
++
++function isTableActionEnabled(editor: Editor, actionId: TableActionId): boolean {
++  switch (actionId) {
++    case 'addRowAfter':
++      return editor.can().chain().focus().addRowAfter().run();
++    case 'deleteRow':
++      return editor.can().chain().focus().deleteRow().run();
++    case 'addColumnAfter':
++      return editor.can().chain().focus().addColumnAfter().run();
++    case 'deleteColumn':
++      return editor.can().chain().focus().deleteColumn().run();
++    case 'moveColumnLeft':
++      return canMoveSelectedTableColumn(editor, 'left');
++    case 'moveColumnRight':
++      return canMoveSelectedTableColumn(editor, 'right');
++    default:
++      return false;
++  }
++}
++
+ function getActiveBlockElement(editor: Editor): HTMLElement | null {
+   const contentElement = editor.view.dom as HTMLElement;
+   const selection = contentElement.ownerDocument.getSelection();
+@@ -244,10 +358,18 @@
+   const sourceSelectionNeedsRestoreRef = useRef(false);
+   const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+   const sourceMarkdownRef = useRef(markdown);
++  const lastTableSelectionPosRef = useRef<number | null>(null);
+   const editorRef = useRef<Editor | null>(null);
+   const emojiAutocompleteRef = useRef<EmojiAutocompleteState | null>(null);
+ 
+-  const [warningMessage, setWarningMessage] = useState<string | null>(null);
++  const initialMarkdownState = currentMarkdownRef.current ?? markdownToEditorState(markdown);
++  if (currentMarkdownRef.current === null) {
++    currentMarkdownRef.current = initialMarkdownState;
++  }
++
++  const [warningMessage, setWarningMessage] = useState<string | null>(
++    initialMarkdownState.parseErrors[0] ?? null
++  );
+   const [sourceMarkdown, setSourceMarkdown] = useState(markdown);
+   const [emojiAutocomplete, setEmojiAutocomplete] = useState<EmojiAutocompleteState | null>(null);
+   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+@@ -259,10 +381,6 @@
+   onChangeRef.current = onChange;
+   onImageFileInsertRef.current = onImageFileInsert;
+   emojiAutocompleteRef.current = emojiAutocomplete;
+-
+-  if (currentMarkdownRef.current === null) {
+-    currentMarkdownRef.current = markdownToEditorState(markdown);
+-  }
+ 
+   const refreshModeDecorations = useCallback((editorInstance: Editor) => {
+     const activeMode = modeRef.current;
+@@ -409,11 +527,17 @@
+       forceToolbarRefresh();
+       refreshModeDecorations(editorInstance);
+       syncEmojiAutocomplete(editorInstance);
++      if (getSelectedTableRect(editorInstance)) {
++        lastTableSelectionPosRef.current = editorInstance.state.selection.from;
++      }
+     },
+     onTransaction: ({ editor: editorInstance }) => {
+       forceToolbarRefresh();
+       refreshModeDecorations(editorInstance);
+       syncEmojiAutocomplete(editorInstance);
++      if (getSelectedTableRect(editorInstance)) {
++        lastTableSelectionPosRef.current = editorInstance.state.selection.from;
++      }
+     },
+     onUpdate: ({ editor: editorInstance }) => {
+       const nextMarkdown = editorStateToMarkdown(editorInstance.getJSON());
+@@ -475,6 +599,7 @@
+     sourceMarkdownRef.current = markdown;
+     lastSyncedMarkdownRef.current = markdown;
+     setSourceMarkdown(markdown);
++    setWarningMessage(nextState.parseErrors[0] ?? null);
+ 
+     editor.commands.setContent(nextState.content, false);
+     refreshModeDecorations(editor);
+@@ -523,6 +648,7 @@
+ 
+         currentMarkdownRef.current = nextState;
+         lastSyncedMarkdownRef.current = nextMarkdown;
++        setWarningMessage(nextState.parseErrors[0] ?? null);
+ 
+         editor.commands.setContent(nextState.content, false);
+ 
+@@ -658,6 +784,28 @@
+         }
+       }
+ 
++      const hasTableSelection = getSelectedTableRect(editor) !== null;
++      const isTableReorderShortcut =
++        hasTableSelection &&
++        event.altKey &&
++        event.shiftKey &&
++        !event.metaKey &&
++        !event.ctrlKey &&
++        (event.key === 'ArrowLeft' || event.key === 'ArrowRight');
++
++      if (isTableReorderShortcut) {
++        const actionId = event.key === 'ArrowLeft' ? 'moveColumnLeft' : 'moveColumnRight';
++        const moved = executeTableAction(editor, actionId);
++
++        event.preventDefault();
++        if (moved) {
++          setWarningMessage(null);
++        } else {
++          setWarningMessage('Cannot move the selected column further in that direction.');
++        }
++        return;
++      }
++
+       dispatchEditorShortcut(event, {
+         platform,
+         executeCommand,
+@@ -703,6 +851,44 @@
+     [executeCommand]
+   );
+ 
++  const handleTableAction = useCallback(
++    (actionId: TableActionId) => {
++      if (!editor) {
++        return;
++      }
++
++      if (!getSelectedTableRect(editor) && lastTableSelectionPosRef.current !== null) {
++        try {
++          const resolvedPosition = clamp(
++            lastTableSelectionPosRef.current,
++            1,
++            Math.max(editor.state.doc.content.size, 1)
++          );
++          const restoredSelection = TextSelection.near(editor.state.doc.resolve(resolvedPosition));
++          editor.view.dispatch(editor.state.tr.setSelection(restoredSelection));
++        } catch {
++          // Ignore invalid stale table positions and continue with default handling.
++        }
++      }
++
++      const handled = executeTableAction(editor, actionId);
++      if (handled) {
++        if (getSelectedTableRect(editor)) {
++          lastTableSelectionPosRef.current = editor.state.selection.from;
++        }
++        setWarningMessage(null);
++        return;
++      }
++
++      if (actionId === 'moveColumnLeft' || actionId === 'moveColumnRight') {
++        setWarningMessage('Select a table column that can be moved in that direction.');
++      } else {
++        setWarningMessage('Place your cursor inside a table cell to use table controls.');
++      }
++    },
++    [editor]
++  );
++
+   const handleToggleEmojiPicker = useCallback(() => {
+     setEmojiPickerOpen((currentOpenState) => {
+       const nextOpenState = !currentOpenState;
+@@ -763,6 +949,7 @@
+   );
+ 
+   const toolbarCommands = getToolbarCommands();
++  const tableControlsVisible = Boolean(editor && getSelectedTableRect(editor));
+   const shellClassName = `hyperdoc-editor-shell hyperdoc-editor-shell-mode-${mode}`;
+ 
+   if (mode === 'source') {
+@@ -822,6 +1009,31 @@
+         </button>
+       </nav>
+ 
++      {tableControlsVisible ? (
++        <section className="hyperdoc-table-controls" aria-label="Table editing controls">
++          {tableActionDefinitions.map((action) => {
++            const enabled = editor ? isTableActionEnabled(editor, action.id) : false;
++            const title = action.shortcutHint ? `${action.label} (${action.shortcutHint})` : action.label;
++
++            return (
++              <button
++                key={action.id}
++                type="button"
++                className="hyperdoc-editor-tool hyperdoc-table-tool"
++                title={title}
++                disabled={!enabled}
++                onMouseDown={(event) => {
++                  event.preventDefault();
++                }}
++                onClick={() => handleTableAction(action.id)}
++              >
++                {action.label}
++              </button>
++            );
++          })}
++        </section>
++      ) : null}
++
+       {emojiPickerOpen ? (
+         <section className="hyperdoc-emoji-picker" aria-label="Emoji picker">
+           <label className="hyperdoc-emoji-picker-search" htmlFor="hyperdoc-emoji-picker-search">
+diff --git a/packages/editor/src/editor.unit.test.ts b/packages/editor/src/editor.unit.test.ts
+index ff75cf4954ed4be861d2784c99c9b0b37452aa2d..8d374f68d268e86e5e09e2a43e781f78aeb788ad
+--- a/packages/editor/src/editor.unit.test.ts
++++ b/packages/editor/src/editor.unit.test.ts
+@@ -30,6 +30,8 @@
+     expect(schema.nodes.tableRow).toBeDefined();
+     expect(schema.nodes.tableHeader).toBeDefined();
+     expect(schema.nodes.tableCell).toBeDefined();
++    expect(schema.nodes.mermaidDiagram).toBeDefined();
++    expect(schema.nodes.frontMatterBlock).toBeDefined();
+ 
+     expect(schema.marks.bold).toBeDefined();
+     expect(schema.marks.italic).toBeDefined();
+diff --git a/packages/editor/src/markdown.ts b/packages/editor/src/markdown.ts
+index 3346b5e841593f861703be0bc75e6fadb5cbfb46..43f633d175702dc440fb587c7c3b5d4b9baba43f
+--- a/packages/editor/src/markdown.ts
++++ b/packages/editor/src/markdown.ts
+@@ -2,6 +2,16 @@
+ import { generateHTML, generateJSON } from '@tiptap/html';
+ import MarkdownIt from 'markdown-it';
+ import TurndownService from 'turndown';
++import {
++  createFrontMatterHtml,
++  extractDocumentFrontMatter,
++  installFrontMatterTurndownRules
++} from '@hyperdoc/plugin-frontmatter';
++import {
++  collectInvalidMermaidSyntaxErrors,
++  installMermaidMarkdownIt,
++  installMermaidTurndownRules
++} from '@hyperdoc/plugin-mermaid';
+ import { installMathMarkdownIt, installMathTurndownRules } from '@hyperdoc/plugin-math';
+ import { gfm } from 'turndown-plugin-gfm';
+ import { coreMarkdownExtensions } from './extensions';
+@@ -14,6 +24,7 @@
+   breaks: false
+ });
+ installMathMarkdownIt(markdownParser);
++installMermaidMarkdownIt(markdownParser);
+ 
+ const markdownSerializer = new TurndownService({
+   headingStyle: 'atx',
+@@ -24,6 +35,8 @@
+ });
+ 
+ installMathTurndownRules(markdownSerializer);
++installMermaidTurndownRules(markdownSerializer);
++installFrontMatterTurndownRules(markdownSerializer);
+ markdownSerializer.use(gfm);
+ 
+ const unsupportedSyntaxPatterns: RegExp[] = [
+@@ -34,15 +47,17 @@
+ export interface MarkdownEditorState {
+   content: JSONContent;
+   isSourceFallback: boolean;
++  parseErrors: string[];
+ }
+ 
+ export function hasUnsupportedMarkdownSyntax(markdown: string): boolean {
+   return unsupportedSyntaxPatterns.some((pattern) => pattern.test(markdown));
+ }
+ 
+-function createSourceFallbackState(markdown: string): MarkdownEditorState {
++function createSourceFallbackState(markdown: string, parseErrors: string[] = []): MarkdownEditorState {
+   return {
+     isSourceFallback: true,
++    parseErrors,
+     content: {
+       type: 'doc',
+       content: [
+@@ -70,9 +85,24 @@
+     return createSourceFallbackState(markdown);
+   }
+ 
++  const frontMatterExtraction = extractDocumentFrontMatter(markdown);
++  if (frontMatterExtraction.kind === 'invalid') {
++    return createSourceFallbackState(markdown, [frontMatterExtraction.errorMessage]);
++  }
++
++  const mermaidSyntaxErrors = collectInvalidMermaidSyntaxErrors(markdown);
++  if (mermaidSyntaxErrors.length > 0) {
++    return createSourceFallbackState(markdown, mermaidSyntaxErrors);
++  }
++
++  const bodyMarkdown = frontMatterExtraction.body;
++  const frontMatterHtml =
++    frontMatterExtraction.kind === 'valid' ? `${createFrontMatterHtml(frontMatterExtraction.raw)}\n` : '';
++
+   return {
+     isSourceFallback: false,
+-    content: generateJSON(markdownParser.render(markdown), coreMarkdownExtensions)
++    parseErrors: [],
++    content: generateJSON(`${frontMatterHtml}${markdownParser.render(bodyMarkdown)}`, coreMarkdownExtensions)
+   };
+ }
+ 
+diff --git a/packages/editor/src/plugins.int.test.ts b/packages/editor/src/plugins.int.test.ts
+index 6c9488ade85c2034b3974e11cb2c2bd5d7d9931f..f1f094e342c5306d61128b217924dd1814d4fcd7
+--- a/packages/editor/src/plugins.int.test.ts
++++ b/packages/editor/src/plugins.int.test.ts
+@@ -2,20 +2,34 @@
+ import { firstPartyPluginExtensions, firstPartyPluginHost } from './plugins';
+ 
+ describe('first-party plugin registration', () => {
+-  it('registers and activates math, code block, and emoji plugins via plugin host', () => {
++  it('registers and activates math, code block, emoji, mermaid, and front matter plugins via plugin host', () => {
+     const registeredPluginNames = firstPartyPluginHost.list().map((plugin) => plugin.name);
+     const activePluginNames = firstPartyPluginHost.listActive().map((plugin) => plugin.name);
+ 
+-    expect(registeredPluginNames).toEqual(['plugin-math', 'plugin-code-block', 'plugin-emoji']);
+-    expect(activePluginNames).toEqual(['plugin-math', 'plugin-code-block', 'plugin-emoji']);
++    expect(registeredPluginNames).toEqual([
++      'plugin-math',
++      'plugin-code-block',
++      'plugin-emoji',
++      'plugin-mermaid',
++      'plugin-frontmatter'
++    ]);
++    expect(activePluginNames).toEqual([
++      'plugin-math',
++      'plugin-code-block',
++      'plugin-emoji',
++      'plugin-mermaid',
++      'plugin-frontmatter'
++    ]);
+   });
+ 
+-  it('surfaces math, code block, and emoji extensions to the editor extension set', () => {
++  it('surfaces first-party plugin extensions to the editor extension set', () => {
+     const extensionNames = firstPartyPluginExtensions.map((extension) => extension.name);
+ 
+     expect(extensionNames).toContain('mathInline');
+     expect(extensionNames).toContain('mathBlock');
+     expect(extensionNames).toContain('codeBlock');
+     expect(extensionNames).toContain('emojiShortcode');
++    expect(extensionNames).toContain('mermaidDiagram');
++    expect(extensionNames).toContain('frontMatterBlock');
+   });
+ });
+diff --git a/packages/editor/src/plugins.ts b/packages/editor/src/plugins.ts
+index a5c4331e7e1581eacbd402f15242f0f3d1194e26..43221cc2761aac1e9adf32622dd3baad01afcba6
+--- a/packages/editor/src/plugins.ts
++++ b/packages/editor/src/plugins.ts
+@@ -1,10 +1,18 @@
+ import type { AnyExtension } from '@tiptap/core';
+ import { createCodeBlockPlugin } from '@hyperdoc/plugin-code-block';
+ import { createEmojiPlugin } from '@hyperdoc/plugin-emoji';
++import { createFrontMatterPlugin } from '@hyperdoc/plugin-frontmatter';
++import { createMermaidPlugin } from '@hyperdoc/plugin-mermaid';
+ import { createMathPlugin } from '@hyperdoc/plugin-math';
+ import { createPluginHost } from '@hyperdoc/plugin-host';
+ 
+-const firstPartyPluginDefinitions = [createMathPlugin(), createCodeBlockPlugin(), createEmojiPlugin()];
++const firstPartyPluginDefinitions = [
++  createMathPlugin(),
++  createCodeBlockPlugin(),
++  createEmojiPlugin(),
++  createMermaidPlugin(),
++  createFrontMatterPlugin()
++];
+ 
+ function createFirstPartyPluginHost() {
+   const host = createPluginHost();
+diff --git a/packages/plugin-frontmatter/src/index.ts b/packages/plugin-frontmatter/src/index.ts
+index 828bda057c976c3e3e801e6f67715060e72d9617..c00df5eebb8978a866238411700d6297327152ff
+--- a/packages/plugin-frontmatter/src/index.ts
++++ b/packages/plugin-frontmatter/src/index.ts
+@@ -30,14 +30,22 @@
+   return value.replace(/\r\n/g, '\n');
+ }
+ 
+-function escapeAttribute(value: string): string {
+-  return value
+-    .replace(/&/g, '&amp;')
+-    .replace(/"/g, '&quot;')
+-    .replace(/</g, '&lt;')
+-    .replace(/>/g, '&gt;');
++function encodeFrontMatterRaw(value: string): string {
++  return encodeURIComponent(normalizeMarkdown(value));
+ }
+ 
++function decodeFrontMatterRaw(value: string | null): string {
++  if (!value) {
++    return '';
++  }
++
++  try {
++    return normalizeMarkdown(decodeURIComponent(value));
++  } catch {
++    return normalizeMarkdown(value);
++  }
++}
++
+ function readFrontMatterRaw(node: globalThis.Node): string {
+   const attributeReader = node as globalThis.Node & {
+     getAttribute?: (name: string) => string | null;
+@@ -47,7 +55,7 @@
+     return '';
+   }
+ 
+-  return (attributeReader.getAttribute(FRONTMATTER_RAW_ATTRIBUTE) ?? '').replace(/\r\n/g, '\n');
++  return decodeFrontMatterRaw(attributeReader.getAttribute(FRONTMATTER_RAW_ATTRIBUTE));
+ }
+ 
+ function readYamlErrorMessage(error: unknown): string {
+@@ -114,8 +122,8 @@
+ }
+ 
+ export function createFrontMatterHtml(raw: string): string {
+-  const escapedRaw = escapeAttribute(raw);
+-  return `<${FRONTMATTER_TAG} ${FRONTMATTER_ATTRIBUTE}="true" ${FRONTMATTER_RAW_ATTRIBUTE}="${escapedRaw}"></${FRONTMATTER_TAG}>`;
++  const encodedRaw = encodeFrontMatterRaw(raw);
++  return `<${FRONTMATTER_TAG} ${FRONTMATTER_ATTRIBUTE}="true" ${FRONTMATTER_RAW_ATTRIBUTE}="${encodedRaw}"></${FRONTMATTER_TAG}>`;
+ }
+ 
+ function createFrontMatterNodeView(raw: string): { dom: HTMLElement } {
+@@ -145,9 +153,10 @@
+     return {
+       raw: {
+         default: '',
+-        parseHTML: (element: Element) => element.getAttribute(FRONTMATTER_RAW_ATTRIBUTE) ?? '',
++        parseHTML: (element: Element) =>
++          decodeFrontMatterRaw(element.getAttribute(FRONTMATTER_RAW_ATTRIBUTE)),
+         renderHTML: (attributes: { raw?: string }) => ({
+-          [FRONTMATTER_RAW_ATTRIBUTE]: String(attributes.raw ?? '')
++          [FRONTMATTER_RAW_ATTRIBUTE]: encodeFrontMatterRaw(String(attributes.raw ?? ''))
+         })
+       }
+     };
+diff --git a/packages/plugin-frontmatter/src/plugin-frontmatter.unit.test.ts b/packages/plugin-frontmatter/src/plugin-frontmatter.unit.test.ts
+index c76f57220ff399402d967e750565a0143d3dc773..9df4fbc20e094e074f6ac01434bf985a66d8d987
+--- a/packages/plugin-frontmatter/src/plugin-frontmatter.unit.test.ts
++++ b/packages/plugin-frontmatter/src/plugin-frontmatter.unit.test.ts
+@@ -37,7 +37,7 @@
+     const placeholder = createFrontMatterHtml('title: Hyperdoc');
+ 
+     expect(placeholder).toContain('data-hyperdoc-frontmatter="true"');
+-    expect(placeholder).toContain('data-frontmatter-raw="title: Hyperdoc"');
++    expect(placeholder).toContain('data-frontmatter-raw="title%3A%20Hyperdoc"');
+   });
+ 
+   it('registers front matter plugin metadata and extension', () => {
+diff --git a/packages/plugin-mermaid/src/index.ts b/packages/plugin-mermaid/src/index.ts
+index 88f38121f531e9d4c72f27bbbb3158a08f68004c..e68b6ec4f05f2b2c3c8c226daf38f1dfffa84d9f
+--- a/packages/plugin-mermaid/src/index.ts
++++ b/packages/plugin-mermaid/src/index.ts
+@@ -1,7 +1,6 @@
+ import { Node as TiptapNode, mergeAttributes } from '@tiptap/core';
+ import type { HyperdocPlugin } from '@hyperdoc/plugin-host';
+ import type MarkdownIt from 'markdown-it';
+-import mermaid from 'mermaid';
+ import type TurndownService from 'turndown';
+ 
+ const MERMAID_TAG = 'div';
+@@ -12,21 +11,30 @@
+ 
+ let mermaidInitialized = false;
+ let mermaidRenderCount = 0;
++let mermaidApiPromise: Promise<typeof import('mermaid')['default']> | null = null;
+ 
+ function normalizeNewlines(value: string): string {
+   return value.replace(/\r\n/g, '\n');
+ }
+ 
+-function escapeAttribute(value: string): string {
+-  return value
+-    .replace(/&/g, '&amp;')
+-    .replace(/"/g, '&quot;')
+-    .replace(/</g, '&lt;')
+-    .replace(/>/g, '&gt;');
++function normalizeMermaidSource(source: string): string {
++  return normalizeNewlines(source).replace(/\n$/, '');
++}
++
++function encodeMermaidSource(source: string): string {
++  return encodeURIComponent(normalizeMermaidSource(source));
+ }
+ 
+-function normalizeMermaidSource(source: string): string {
+-  return normalizeNewlines(source).replace(/\n$/, '');
++function decodeMermaidSource(source: string | null): string {
++  if (!source) {
++    return '';
++  }
++
++  try {
++    return normalizeMermaidSource(decodeURIComponent(source));
++  } catch {
++    return normalizeMermaidSource(source);
++  }
+ }
+ 
+ function readMermaidSource(node: globalThis.Node): string {
+@@ -38,7 +46,7 @@
+     return '';
+   }
+ 
+-  return normalizeMermaidSource(attributeReader.getAttribute(MERMAID_SOURCE_ATTRIBUTE) ?? '');
++  return decodeMermaidSource(attributeReader.getAttribute(MERMAID_SOURCE_ATTRIBUTE));
+ }
+ 
+ function readMermaidErrorMessage(error: unknown): string {
+@@ -49,18 +57,22 @@
+   return 'Unable to render Mermaid diagram.';
+ }
+ 
+-function ensureMermaidInitialized(): void {
+-  if (mermaidInitialized) {
+-    return;
++async function getMermaidApi(): Promise<typeof import('mermaid')['default']> {
++  if (!mermaidApiPromise) {
++    mermaidApiPromise = import('mermaid').then((module) => module.default);
+   }
+ 
+-  mermaid.initialize({
+-    startOnLoad: false,
+-    securityLevel: 'strict',
+-    suppressErrorRendering: true
+-  });
++  const mermaidApi = await mermaidApiPromise;
++  if (!mermaidInitialized) {
++    mermaidApi.initialize({
++      startOnLoad: false,
++      securityLevel: 'strict',
++      suppressErrorRendering: true
++    });
++    mermaidInitialized = true;
++  }
+ 
+-  mermaidInitialized = true;
++  return mermaidApi;
+ }
+ 
+ function getMermaidStartLine(source: string): string {
+@@ -143,11 +155,9 @@
+   let destroyed = false;
+   const renderId = `hyperdoc-mermaid-${mermaidRenderCount++}`;
+ 
+-  ensureMermaidInitialized();
+-
+-  void mermaid
+-    .render(renderId, source)
+-    .then((result) => {
++  void getMermaidApi()
++    .then((mermaidApi) => mermaidApi.render(renderId, source))
++    .then((result: { svg: string }) => {
+       if (destroyed) {
+         return;
+       }
+@@ -205,9 +215,9 @@
+     return {
+       source: {
+         default: '',
+-        parseHTML: (element: Element) => element.getAttribute(MERMAID_SOURCE_ATTRIBUTE) ?? '',
++        parseHTML: (element: Element) => decodeMermaidSource(element.getAttribute(MERMAID_SOURCE_ATTRIBUTE)),
+         renderHTML: (attributes: { source?: string }) => ({
+-          [MERMAID_SOURCE_ATTRIBUTE]: String(attributes.source ?? '')
++          [MERMAID_SOURCE_ATTRIBUTE]: encodeMermaidSource(String(attributes.source ?? ''))
+         })
+       }
+     };
+@@ -254,7 +264,7 @@
+     }
+ 
+     const source = normalizeMermaidSource(token?.content ?? '');
+-    return `<${MERMAID_TAG} ${MERMAID_ATTRIBUTE}="true" ${MERMAID_SOURCE_ATTRIBUTE}="${escapeAttribute(source)}"></${MERMAID_TAG}>`;
++    return `<${MERMAID_TAG} ${MERMAID_ATTRIBUTE}="true" ${MERMAID_SOURCE_ATTRIBUTE}="${encodeMermaidSource(source)}"></${MERMAID_TAG}>`;
+   };
+ }
+ 
+diff --git a/packages/plugin-mermaid/src/plugin-mermaid.unit.test.ts b/packages/plugin-mermaid/src/plugin-mermaid.unit.test.ts
+index f70edca45da11954b81e9230da88316417794e46..bc6ec7f9ec9510376a1448b43e6743d2ff23e489
+--- a/packages/plugin-mermaid/src/plugin-mermaid.unit.test.ts
++++ b/packages/plugin-mermaid/src/plugin-mermaid.unit.test.ts
+@@ -27,7 +27,7 @@
+     const rendered = parser.render(['```mermaid', 'flowchart LR', 'A-->B', '```'].join('\n'));
+ 
+     expect(rendered).toContain('data-hyperdoc-mermaid="true"');
+-    expect(rendered).toContain('data-mermaid-source="flowchart LR');
++    expect(rendered).toContain('data-mermaid-source="flowchart%20LR%0AA--%3EB"');
+   });
+ 
+   it('serializes mermaid placeholders back to fenced mermaid markdown', () => {
+@@ -35,7 +35,7 @@
+     installMermaidTurndownRules(serializer);
+ 
+     const markdown = serializer.turndown(
+-      '<div data-hyperdoc-mermaid="true" data-mermaid-source="flowchart LR\nA--&gt;B"></div>'
++      '<div data-hyperdoc-mermaid="true" data-mermaid-source="flowchart%20LR%0AA--%3EB">```mermaid\nflowchart LR\nA--&gt;B\n```</div>'
+     );
+ 
+     expect(markdown).toContain('```mermaid');
+
+exec
+/bin/zsh -lc 'git show -s --format="%h %s" HEAD' in /Users/lars/hyperdoc
+ succeeded in 0ms:
+0b967b7 chore(ralph): record us-011 run artifacts
+
+exec
+/bin/zsh -lc 'git status --porcelain' in /Users/lars/hyperdoc
+ succeeded in 0ms:
+ M .ralph/runs/run-20260409-142043-1362-iter-11.log
+
+diff --git a/README.md b/README.md
+index 95460ffb7b2400991a3b699a66743472ced226ad..688aea152ce8234c8eff07880cff3458e204ecf9
+--- a/README.md
++++ b/README.md
+@@ -30,12 +30,15 @@
+ ```bash
+ npm install katex
+ npm install shiki
++npm install mermaid js-yaml
+ ```
+ 
+ Asset wiring:
+ 
+ - Import KaTeX styles once in the app entrypoint: `import 'katex/dist/katex.min.css';`.
+-- `plugin-math`, `plugin-code-block`, and `plugin-emoji` are registered through `@hyperdoc/plugin-host` from `@hyperdoc/editor`.
++- `plugin-math`, `plugin-code-block`, `plugin-emoji`, `plugin-mermaid`, and `plugin-frontmatter` are registered through `@hyperdoc/plugin-host` from `@hyperdoc/editor`.
++- Mermaid rendering is initialized lazily at runtime by `plugin-mermaid` with `securityLevel: 'strict'` and `startOnLoad: false`.
++- Front matter parsing uses `js-yaml` validation; malformed YAML and invalid Mermaid fences are surfaced as recoverable parse errors while raw markdown is preserved through source fallback.
+ - Emoji picker/autocomplete and image paste/drag-drop flows use browser-native APIs (`File`, `ClipboardEvent`, and drag/drop data transfer), so no additional package installation commands are required for these US-010 utilities.
+ 
+ ## Core quality gates
+diff --git a/apps/app-shell/src/styles.css b/apps/app-shell/src/styles.css
+index 1ac5dcb3c95f2e1dc5f9c59ebe94bd9a1c939ead..6db839e98496ec6228601e1d471aae098b98f237
+--- a/apps/app-shell/src/styles.css
++++ b/apps/app-shell/src/styles.css
+@@ -364,6 +364,12 @@
+   gap: 0.45rem;
+ }
+ 
++.hyperdoc-table-controls {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 0.45rem;
++}
++
+ .hyperdoc-editor-tool {
+   background: var(--surface-panel-strong);
+   color: var(--ink-700);
+@@ -384,6 +390,10 @@
+   color: var(--ink-900);
+ }
+ 
++.hyperdoc-table-tool:disabled {
++  opacity: 0.55;
++}
++
+ .hyperdoc-emoji-picker {
+   display: grid;
+   gap: 0.5rem;
+@@ -607,6 +617,51 @@
+   font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
+ }
+ 
++.hyperdoc-mermaid-node,
++.hyperdoc-frontmatter-node {
++  border: 1px solid var(--line-200);
++  border-radius: 0.7rem;
++  background: var(--surface-panel-strong);
++  padding: 0.6rem;
++  margin: 0.55rem 0;
++}
++
++.hyperdoc-mermaid-title,
++.hyperdoc-frontmatter-title {
++  margin: 0 0 0.45rem;
++  color: var(--ink-700);
++  font-size: 0.82rem;
++  font-weight: 600;
++  text-transform: uppercase;
++  letter-spacing: 0.04em;
++}
++
++.hyperdoc-mermaid-preview svg {
++  width: 100%;
++  max-width: 100%;
++  height: auto;
++}
++
++.hyperdoc-mermaid-source,
++.hyperdoc-frontmatter-content {
++  margin: 0;
++  border: 1px solid var(--line-200);
++  border-radius: 0.55rem;
++  padding: 0.55rem 0.6rem;
++  background: #f8fbff;
++  color: var(--ink-700);
++  font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
++  font-size: 0.84rem;
++  white-space: pre-wrap;
++}
++
++.hyperdoc-mermaid-error {
++  margin: 0.45rem 0 0;
++  color: #a43b4f;
++  font-size: 0.82rem;
++  font-weight: 600;
++}
++
+ .hyperdoc-editor-shell-mode-focus .hyperdoc-editor-content {
+   position: relative;
+ }
+diff --git a/packages/editor/package.json b/packages/editor/package.json
+index 7f6c8133418b283ebc2e82a6372400459660503f..bf75911a933aff5faee5276a154e12205cf6af69
+--- a/packages/editor/package.json
++++ b/packages/editor/package.json
+@@ -6,7 +6,9 @@
+   "dependencies": {
+     "@hyperdoc/plugin-code-block": "file:../plugin-code-block",
+     "@hyperdoc/plugin-emoji": "file:../plugin-emoji",
++    "@hyperdoc/plugin-frontmatter": "file:../plugin-frontmatter",
+     "@hyperdoc/plugin-host": "file:../plugin-host",
++    "@hyperdoc/plugin-mermaid": "file:../plugin-mermaid",
+     "@hyperdoc/plugin-math": "file:../plugin-math",
+     "@tiptap/core": "^2.26.3",
+     "@tiptap/extension-image": "^2.26.3",
+diff --git a/packages/editor/src/MarkdownEditor.tsx b/packages/editor/src/MarkdownEditor.tsx
+index 08a03a9dd22f61ceef7f825f7d59eb99728c2327..ea6f55638f7db37538ae2521a7bc4fa07f605c85
+--- a/packages/editor/src/MarkdownEditor.tsx
++++ b/packages/editor/src/MarkdownEditor.tsx
+@@ -11,6 +11,7 @@
+ } from 'react';
+ import type { Editor } from '@tiptap/core';
+ import { TextSelection } from '@tiptap/pm/state';
++import { CellSelection, moveTableColumn, selectedRect } from '@tiptap/pm/tables';
+ import { EditorContent, useEditor } from '@tiptap/react';
+ import {
+   findEmojiAutocompleteMatch,
+@@ -77,6 +78,20 @@
+   activeIndex: number;
+ }
+ 
++type TableActionId =
++  | 'addRowAfter'
++  | 'deleteRow'
++  | 'addColumnAfter'
++  | 'deleteColumn'
++  | 'moveColumnLeft'
++  | 'moveColumnRight';
++
++interface TableActionDefinition {
++  id: TableActionId;
++  label: string;
++  shortcutHint?: string;
++}
++
+ function clamp(value: number, min: number, max: number): number {
+   return Math.min(Math.max(value, min), max);
+ }
+@@ -107,6 +122,105 @@
+   return clamp(Math.round(ratio * editorContentSize), 1, Math.max(editorContentSize - 1, 1));
+ }
+ 
++const tableActionDefinitions: readonly TableActionDefinition[] = [
++  { id: 'addRowAfter', label: 'Add Row' },
++  { id: 'deleteRow', label: 'Delete Row' },
++  { id: 'addColumnAfter', label: 'Add Column' },
++  { id: 'deleteColumn', label: 'Delete Column' },
++  { id: 'moveColumnLeft', label: 'Move Column Left', shortcutHint: 'Alt+Shift+Left' },
++  { id: 'moveColumnRight', label: 'Move Column Right', shortcutHint: 'Alt+Shift+Right' }
++];
++
++function getSelectedTableRect(editor: Editor): ReturnType<typeof selectedRect> | null {
++  try {
++    return selectedRect(editor.state);
++  } catch {
++    return null;
++  }
++}
++
++function canMoveSelectedTableColumn(editor: Editor, direction: 'left' | 'right'): boolean {
++  const tableRect = getSelectedTableRect(editor);
++  if (!tableRect) {
++    return false;
++  }
++
++  const from = tableRect.left;
++  const to = direction === 'left' ? from - 1 : from + 1;
++
++  if (to < 0 || to >= tableRect.map.width) {
++    return false;
++  }
++
++  return moveTableColumn({ from, to, select: true })(editor.state);
++}
++
++function executeTableAction(editor: Editor, actionId: TableActionId): boolean {
++  switch (actionId) {
++    case 'addRowAfter':
++      return editor.chain().focus().addRowAfter().run();
++    case 'deleteRow':
++      return editor.chain().focus().deleteRow().run();
++    case 'addColumnAfter':
++      return editor.chain().focus().addColumnAfter().run();
++    case 'deleteColumn':
++      return editor.chain().focus().deleteColumn().run();
++    case 'moveColumnLeft':
++    case 'moveColumnRight': {
++      const tableRect = getSelectedTableRect(editor);
++      if (!tableRect) {
++        return false;
++      }
++
++      const from = tableRect.left;
++      const to = actionId === 'moveColumnLeft' ? from - 1 : from + 1;
++      if (to < 0 || to >= tableRect.map.width) {
++        return false;
++      }
++
++      const firstColumnCell = tableRect.map.positionAt(0, from, tableRect.table);
++      const lastColumnCell = tableRect.map.positionAt(
++        tableRect.map.height - 1,
++        from,
++        tableRect.table
++      );
++
++      const firstCellPosition = editor.state.doc.resolve(tableRect.tableStart + firstColumnCell);
++      const lastCellPosition = editor.state.doc.resolve(tableRect.tableStart + lastColumnCell);
++      const columnSelection = CellSelection.colSelection(lastCellPosition, firstCellPosition);
++      editor.view.dispatch(editor.state.tr.setSelection(columnSelection));
++
++      return moveTableColumn({
++        from,
++        to,
++        select: true,
++        pos: tableRect.tableStart + 1
++      })(editor.state, editor.view.dispatch);
++    }
++    default:
++      return false;
++  }
++}
++
++function isTableActionEnabled(editor: Editor, actionId: TableActionId): boolean {
++  switch (actionId) {
++    case 'addRowAfter':
++      return editor.can().chain().focus().addRowAfter().run();
++    case 'deleteRow':
++      return editor.can().chain().focus().deleteRow().run();
++    case 'addColumnAfter':
++      return editor.can().chain().focus().addColumnAfter().run();
++    case 'deleteColumn':
++      return editor.can().chain().focus().deleteColumn().run();
++    case 'moveColumnLeft':
++      return canMoveSelectedTableColumn(editor, 'left');
++    case 'moveColumnRight':
++      return canMoveSelectedTableColumn(editor, 'right');
++    default:
++      return false;
++  }
++}
++
+ function getActiveBlockElement(editor: Editor): HTMLElement | null {
+   const contentElement = editor.view.dom as HTMLElement;
+   const selection = contentElement.ownerDocument.getSelection();
+@@ -244,10 +358,18 @@
+   const sourceSelectionNeedsRestoreRef = useRef(false);
+   const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+   const sourceMarkdownRef = useRef(markdown);
++  const lastTableSelectionPosRef = useRef<number | null>(null);
+   const editorRef = useRef<Editor | null>(null);
+   const emojiAutocompleteRef = useRef<EmojiAutocompleteState | null>(null);
+ 
+-  const [warningMessage, setWarningMessage] = useState<string | null>(null);
++  const initialMarkdownState = currentMarkdownRef.current ?? markdownToEditorState(markdown);
++  if (currentMarkdownRef.current === null) {
++    currentMarkdownRef.current = initialMarkdownState;
++  }
++
++  const [warningMessage, setWarningMessage] = useState<string | null>(
++    initialMarkdownState.parseErrors[0] ?? null
++  );
+   const [sourceMarkdown, setSourceMarkdown] = useState(markdown);
+   const [emojiAutocomplete, setEmojiAutocomplete] = useState<EmojiAutocompleteState | null>(null);
+   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+@@ -259,10 +381,6 @@
+   onChangeRef.current = onChange;
+   onImageFileInsertRef.current = onImageFileInsert;
+   emojiAutocompleteRef.current = emojiAutocomplete;
+-
+-  if (currentMarkdownRef.current === null) {
+-    currentMarkdownRef.current = markdownToEditorState(markdown);
+-  }
+ 
+   const refreshModeDecorations = useCallback((editorInstance: Editor) => {
+     const activeMode = modeRef.current;
+@@ -409,11 +527,17 @@
+       forceToolbarRefresh();
+       refreshModeDecorations(editorInstance);
+       syncEmojiAutocomplete(editorInstance);
++      if (getSelectedTableRect(editorInstance)) {
++        lastTableSelectionPosRef.current = editorInstance.state.selection.from;
++      }
+     },
+     onTransaction: ({ editor: editorInstance }) => {
+       forceToolbarRefresh();
+       refreshModeDecorations(editorInstance);
+       syncEmojiAutocomplete(editorInstance);
++      if (getSelectedTableRect(editorInstance)) {
++        lastTableSelectionPosRef.current = editorInstance.state.selection.from;
++      }
+     },
+     onUpdate: ({ editor: editorInstance }) => {
+       const nextMarkdown = editorStateToMarkdown(editorInstance.getJSON());
+@@ -475,6 +599,7 @@
+     sourceMarkdownRef.current = markdown;
+     lastSyncedMarkdownRef.current = markdown;
+     setSourceMarkdown(markdown);
++    setWarningMessage(nextState.parseErrors[0] ?? null);
+ 
+     editor.commands.setContent(nextState.content, false);
+     refreshModeDecorations(editor);
+@@ -523,6 +648,7 @@
+ 
+         currentMarkdownRef.current = nextState;
+         lastSyncedMarkdownRef.current = nextMarkdown;
++        setWarningMessage(nextState.parseErrors[0] ?? null);
+ 
+         editor.commands.setContent(nextState.content, false);
+ 
+@@ -658,6 +784,28 @@
+         }
+       }
+ 
++      const hasTableSelection = getSelectedTableRect(editor) !== null;
++      const isTableReorderShortcut =
++        hasTableSelection &&
++        event.altKey &&
++        event.shiftKey &&
++        !event.metaKey &&
++        !event.ctrlKey &&
++        (event.key === 'ArrowLeft' || event.key === 'ArrowRight');
++
++      if (isTableReorderShortcut) {
++        const actionId = event.key === 'ArrowLeft' ? 'moveColumnLeft' : 'moveColumnRight';
++        const moved = executeTableAction(editor, actionId);
++
++        event.preventDefault();
++        if (moved) {
++          setWarningMessage(null);
++        } else {
++          setWarningMessage('Cannot move the selected column further in that direction.');
++        }
++        return;
++      }
++
+       dispatchEditorShortcut(event, {
+         platform,
+         executeCommand,
+@@ -703,6 +851,44 @@
+     [executeCommand]
+   );
+ 
++  const handleTableAction = useCallback(
++    (actionId: TableActionId) => {
++      if (!editor) {
++        return;
++      }
++
++      if (!getSelectedTableRect(editor) && lastTableSelectionPosRef.current !== null) {
++        try {
++          const resolvedPosition = clamp(
++            lastTableSelectionPosRef.current,
++            1,
++            Math.max(editor.state.doc.content.size, 1)
++          );
++          const restoredSelection = TextSelection.near(editor.state.doc.resolve(resolvedPosition));
++          editor.view.dispatch(editor.state.tr.setSelection(restoredSelection));
++        } catch {
++          // Ignore invalid stale table positions and continue with default handling.
++        }
++      }
++
++      const handled = executeTableAction(editor, actionId);
++      if (handled) {
++        if (getSelectedTableRect(editor)) {
++          lastTableSelectionPosRef.current = editor.state.selection.from;
++        }
++        setWarningMessage(null);
++        return;
++      }
++
++      if (actionId === 'moveColumnLeft' || actionId === 'moveColumnRight') {
++        setWarningMessage('Select a table column that can be moved in that direction.');
++      } else {
++        setWarningMessage('Place your cursor inside a table cell to use table controls.');
++      }
++    },
++    [editor]
++  );
++
+   const handleToggleEmojiPicker = useCallback(() => {
+     setEmojiPickerOpen((currentOpenState) => {
+       const nextOpenState = !currentOpenState;
+@@ -763,6 +949,7 @@
+   );
+ 
+   const toolbarCommands = getToolbarCommands();
++  const tableControlsVisible = Boolean(editor && getSelectedTableRect(editor));
+   const shellClassName = `hyperdoc-editor-shell hyperdoc-editor-shell-mode-${mode}`;
+ 
+   if (mode === 'source') {
+@@ -822,6 +1009,31 @@
+         </button>
+       </nav>
+ 
++      {tableControlsVisible ? (
++        <section className="hyperdoc-table-controls" aria-label="Table editing controls">
++          {tableActionDefinitions.map((action) => {
++            const enabled = editor ? isTableActionEnabled(editor, action.id) : false;
++            const title = action.shortcutHint ? `${action.label} (${action.shortcutHint})` : action.label;
++
++            return (
++              <button
++                key={action.id}
++                type="button"
++                className="hyperdoc-editor-tool hyperdoc-table-tool"
++                title={title}
++                disabled={!enabled}
++                onMouseDown={(event) => {
++                  event.preventDefault();
++                }}
++                onClick={() => handleTableAction(action.id)}
++              >
++                {action.label}
++              </button>
++            );
++          })}
++        </section>
++      ) : null}
++
+       {emojiPickerOpen ? (
+         <section className="hyperdoc-emoji-picker" aria-label="Emoji picker">
+           <label className="hyperdoc-emoji-picker-search" htmlFor="hyperdoc-emoji-picker-search">
+diff --git a/packages/editor/src/editor.unit.test.ts b/packages/editor/src/editor.unit.test.ts
+index ff75cf4954ed4be861d2784c99c9b0b37452aa2d..8d374f68d268e86e5e09e2a43e781f78aeb788ad
+--- a/packages/editor/src/editor.unit.test.ts
++++ b/packages/editor/src/editor.unit.test.ts
+@@ -30,6 +30,8 @@
+     expect(schema.nodes.tableRow).toBeDefined();
+     expect(schema.nodes.tableHeader).toBeDefined();
+     expect(schema.nodes.tableCell).toBeDefined();
++    expect(schema.nodes.mermaidDiagram).toBeDefined();
++    expect(schema.nodes.frontMatterBlock).toBeDefined();
+ 
+     expect(schema.marks.bold).toBeDefined();
+     expect(schema.marks.italic).toBeDefined();
+diff --git a/packages/editor/src/markdown.ts b/packages/editor/src/markdown.ts
+index 3346b5e841593f861703be0bc75e6fadb5cbfb46..43f633d175702dc440fb587c7c3b5d4b9baba43f
+--- a/packages/editor/src/markdown.ts
++++ b/packages/editor/src/markdown.ts
+@@ -2,6 +2,16 @@
+ import { generateHTML, generateJSON } from '@tiptap/html';
+ import MarkdownIt from 'markdown-it';
+ import TurndownService from 'turndown';
++import {
++  createFrontMatterHtml,
++  extractDocumentFrontMatter,
++  installFrontMatterTurndownRules
++} from '@hyperdoc/plugin-frontmatter';
++import {
++  collectInvalidMermaidSyntaxErrors,
++  installMermaidMarkdownIt,
++  installMermaidTurndownRules
++} from '@hyperdoc/plugin-mermaid';
+ import { installMathMarkdownIt, installMathTurndownRules } from '@hyperdoc/plugin-math';
+ import { gfm } from 'turndown-plugin-gfm';
+ import { coreMarkdownExtensions } from './extensions';
+@@ -14,6 +24,7 @@
+   breaks: false
+ });
+ installMathMarkdownIt(markdownParser);
++installMermaidMarkdownIt(markdownParser);
+ 
+ const markdownSerializer = new TurndownService({
+   headingStyle: 'atx',
+@@ -24,6 +35,8 @@
+ });
+ 
+ installMathTurndownRules(markdownSerializer);
++installMermaidTurndownRules(markdownSerializer);
++installFrontMatterTurndownRules(markdownSerializer);
+ markdownSerializer.use(gfm);
+ 
+ const unsupportedSyntaxPatterns: RegExp[] = [
+@@ -34,15 +47,17 @@
+ export interface MarkdownEditorState {
+   content: JSONContent;
+   isSourceFallback: boolean;
++  parseErrors: string[];
+ }
+ 
+ export function hasUnsupportedMarkdownSyntax(markdown: string): boolean {
+   return unsupportedSyntaxPatterns.some((pattern) => pattern.test(markdown));
+ }
+ 
+-function createSourceFallbackState(markdown: string): MarkdownEditorState {
++function createSourceFallbackState(markdown: string, parseErrors: string[] = []): MarkdownEditorState {
+   return {
+     isSourceFallback: true,
++    parseErrors,
+     content: {
+       type: 'doc',
+       content: [
+@@ -70,9 +85,24 @@
+     return createSourceFallbackState(markdown);
+   }
+ 
++  const frontMatterExtraction = extractDocumentFrontMatter(markdown);
++  if (frontMatterExtraction.kind === 'invalid') {
++    return createSourceFallbackState(markdown, [frontMatterExtraction.errorMessage]);
++  }
++
++  const mermaidSyntaxErrors = collectInvalidMermaidSyntaxErrors(markdown);
++  if (mermaidSyntaxErrors.length > 0) {
++    return createSourceFallbackState(markdown, mermaidSyntaxErrors);
++  }
++
++  const bodyMarkdown = frontMatterExtraction.body;
++  const frontMatterHtml =
++    frontMatterExtraction.kind === 'valid' ? `${createFrontMatterHtml(frontMatterExtraction.raw)}\n` : '';
++
+   return {
+     isSourceFallback: false,
+-    content: generateJSON(markdownParser.render(markdown), coreMarkdownExtensions)
++    parseErrors: [],
++    content: generateJSON(`${frontMatterHtml}${markdownParser.render(bodyMarkdown)}`, coreMarkdownExtensions)
+   };
+ }
+ 
+diff --git a/packages/editor/src/plugins.int.test.ts b/packages/editor/src/plugins.int.test.ts
+index 6c9488ade85c2034b3974e11cb2c2bd5d7d9931f..f1f094e342c5306d61128b217924dd1814d4fcd7
+--- a/packages/editor/src/plugins.int.test.ts
++++ b/packages/editor/src/plugins.int.test.ts
+@@ -2,20 +2,34 @@
+ import { firstPartyPluginExtensions, firstPartyPluginHost } from './plugins';
+ 
+ describe('first-party plugin registration', () => {
+-  it('registers and activates math, code block, and emoji plugins via plugin host', () => {
++  it('registers and activates math, code block, emoji, mermaid, and front matter plugins via plugin host', () => {
+     const registeredPluginNames = firstPartyPluginHost.list().map((plugin) => plugin.name);
+     const activePluginNames = firstPartyPluginHost.listActive().map((plugin) => plugin.name);
+ 
+-    expect(registeredPluginNames).toEqual(['plugin-math', 'plugin-code-block', 'plugin-emoji']);
+-    expect(activePluginNames).toEqual(['plugin-math', 'plugin-code-block', 'plugin-emoji']);
++    expect(registeredPluginNames).toEqual([
++      'plugin-math',
++      'plugin-code-block',
++      'plugin-emoji',
++      'plugin-mermaid',
++      'plugin-frontmatter'
++    ]);
++    expect(activePluginNames).toEqual([
++      'plugin-math',
++      'plugin-code-block',
++      'plugin-emoji',
++      'plugin-mermaid',
++      'plugin-frontmatter'
++    ]);
+   });
+ 
+-  it('surfaces math, code block, and emoji extensions to the editor extension set', () => {
++  it('surfaces first-party plugin extensions to the editor extension set', () => {
+     const extensionNames = firstPartyPluginExtensions.map((extension) => extension.name);
+ 
+     expect(extensionNames).toContain('mathInline');
+     expect(extensionNames).toContain('mathBlock');
+     expect(extensionNames).toContain('codeBlock');
+     expect(extensionNames).toContain('emojiShortcode');
++    expect(extensionNames).toContain('mermaidDiagram');
++    expect(extensionNames).toContain('frontMatterBlock');
+   });
+ });
+diff --git a/packages/editor/src/plugins.ts b/packages/editor/src/plugins.ts
+index a5c4331e7e1581eacbd402f15242f0f3d1194e26..43221cc2761aac1e9adf32622dd3baad01afcba6
+--- a/packages/editor/src/plugins.ts
++++ b/packages/editor/src/plugins.ts
+@@ -1,10 +1,18 @@
+ import type { AnyExtension } from '@tiptap/core';
+ import { createCodeBlockPlugin } from '@hyperdoc/plugin-code-block';
+ import { createEmojiPlugin } from '@hyperdoc/plugin-emoji';
++import { createFrontMatterPlugin } from '@hyperdoc/plugin-frontmatter';
++import { createMermaidPlugin } from '@hyperdoc/plugin-mermaid';
+ import { createMathPlugin } from '@hyperdoc/plugin-math';
+ import { createPluginHost } from '@hyperdoc/plugin-host';
+ 
+-const firstPartyPluginDefinitions = [createMathPlugin(), createCodeBlockPlugin(), createEmojiPlugin()];
++const firstPartyPluginDefinitions = [
++  createMathPlugin(),
++  createCodeBlockPlugin(),
++  createEmojiPlugin(),
++  createMermaidPlugin(),
++  createFrontMatterPlugin()
++];
+ 
+ function createFirstPartyPluginHost() {
+   const host = createPluginHost();
+diff --git a/packages/plugin-frontmatter/src/index.ts b/packages/plugin-frontmatter/src/index.ts
+index 828bda057c976c3e3e801e6f67715060e72d9617..c00df5eebb8978a866238411700d6297327152ff
+--- a/packages/plugin-frontmatter/src/index.ts
++++ b/packages/plugin-frontmatter/src/index.ts
+@@ -30,14 +30,22 @@
+   return value.replace(/\r\n/g, '\n');
+ }
+ 
+-function escapeAttribute(value: string): string {
+-  return value
+-    .replace(/&/g, '&amp;')
+-    .replace(/"/g, '&quot;')
+-    .replace(/</g, '&lt;')
+-    .replace(/>/g, '&gt;');
++function encodeFrontMatterRaw(value: string): string {
++  return encodeURIComponent(normalizeMarkdown(value));
+ }
+ 
++function decodeFrontMatterRaw(value: string | null): string {
++  if (!value) {
++    return '';
++  }
++
++  try {
++    return normalizeMarkdown(decodeURIComponent(value));
++  } catch {
++    return normalizeMarkdown(value);
++  }
++}
++
+ function readFrontMatterRaw(node: globalThis.Node): string {
+   const attributeReader = node as globalThis.Node & {
+     getAttribute?: (name: string) => string | null;
+@@ -47,7 +55,7 @@
+     return '';
+   }
+ 
+-  return (attributeReader.getAttribute(FRONTMATTER_RAW_ATTRIBUTE) ?? '').replace(/\r\n/g, '\n');
++  return decodeFrontMatterRaw(attributeReader.getAttribute(FRONTMATTER_RAW_ATTRIBUTE));
+ }
+ 
+ function readYamlErrorMessage(error: unknown): string {
+@@ -114,8 +122,8 @@
+ }
+ 
+ export function createFrontMatterHtml(raw: string): string {
+-  const escapedRaw = escapeAttribute(raw);
+-  return `<${FRONTMATTER_TAG} ${FRONTMATTER_ATTRIBUTE}="true" ${FRONTMATTER_RAW_ATTRIBUTE}="${escapedRaw}"></${FRONTMATTER_TAG}>`;
++  const encodedRaw = encodeFrontMatterRaw(raw);
++  return `<${FRONTMATTER_TAG} ${FRONTMATTER_ATTRIBUTE}="true" ${FRONTMATTER_RAW_ATTRIBUTE}="${encodedRaw}"></${FRONTMATTER_TAG}>`;
+ }
+ 
+ function createFrontMatterNodeView(raw: string): { dom: HTMLElement } {
+@@ -145,9 +153,10 @@
+     return {
+       raw: {
+         default: '',
+-        parseHTML: (element: Element) => element.getAttribute(FRONTMATTER_RAW_ATTRIBUTE) ?? '',
++        parseHTML: (element: Element) =>
++          decodeFrontMatterRaw(element.getAttribute(FRONTMATTER_RAW_ATTRIBUTE)),
+         renderHTML: (attributes: { raw?: string }) => ({
+-          [FRONTMATTER_RAW_ATTRIBUTE]: String(attributes.raw ?? '')
++          [FRONTMATTER_RAW_ATTRIBUTE]: encodeFrontMatterRaw(String(attributes.raw ?? ''))
+         })
+       }
+     };
+diff --git a/packages/plugin-frontmatter/src/plugin-frontmatter.unit.test.ts b/packages/plugin-frontmatter/src/plugin-frontmatter.unit.test.ts
+index c76f57220ff399402d967e750565a0143d3dc773..9df4fbc20e094e074f6ac01434bf985a66d8d987
+--- a/packages/plugin-frontmatter/src/plugin-frontmatter.unit.test.ts
++++ b/packages/plugin-frontmatter/src/plugin-frontmatter.unit.test.ts
+@@ -37,7 +37,7 @@
+     const placeholder = createFrontMatterHtml('title: Hyperdoc');
+ 
+     expect(placeholder).toContain('data-hyperdoc-frontmatter="true"');
+-    expect(placeholder).toContain('data-frontmatter-raw="title: Hyperdoc"');
++    expect(placeholder).toContain('data-frontmatter-raw="title%3A%20Hyperdoc"');
+   });
+ 
+   it('registers front matter plugin metadata and extension', () => {
+diff --git a/packages/plugin-mermaid/src/index.ts b/packages/plugin-mermaid/src/index.ts
+index 88f38121f531e9d4c72f27bbbb3158a08f68004c..e68b6ec4f05f2b2c3c8c226daf38f1dfffa84d9f
+--- a/packages/plugin-mermaid/src/index.ts
++++ b/packages/plugin-mermaid/src/index.ts
+@@ -1,7 +1,6 @@
+ import { Node as TiptapNode, mergeAttributes } from '@tiptap/core';
+ import type { HyperdocPlugin } from '@hyperdoc/plugin-host';
+ import type MarkdownIt from 'markdown-it';
+-import mermaid from 'mermaid';
+ import type TurndownService from 'turndown';
+ 
+ const MERMAID_TAG = 'div';
+@@ -12,21 +11,30 @@
+ 
+ let mermaidInitialized = false;
+ let mermaidRenderCount = 0;
++let mermaidApiPromise: Promise<typeof import('mermaid')['default']> | null = null;
+ 
+ function normalizeNewlines(value: string): string {
+   return value.replace(/\r\n/g, '\n');
+ }
+ 
+-function escapeAttribute(value: string): string {
+-  return value
+-    .replace(/&/g, '&amp;')
+-    .replace(/"/g, '&quot;')
+-    .replace(/</g, '&lt;')
+-    .replace(/>/g, '&gt;');
++function normalizeMermaidSource(source: string): string {
++  return normalizeNewlines(source).replace(/\n$/, '');
++}
++
++function encodeMermaidSource(source: string): string {
++  return encodeURIComponent(normalizeMermaidSource(source));
+ }
+ 
+-function normalizeMermaidSource(source: string): string {
+-  return normalizeNewlines(source).replace(/\n$/, '');
++function decodeMermaidSource(source: string | null): string {
++  if (!source) {
++    return '';
++  }
++
++  try {
++    return normalizeMermaidSource(decodeURIComponent(source));
++  } catch {
++    return normalizeMermaidSource(source);
++  }
+ }
+ 
+ function readMermaidSource(node: globalThis.Node): string {
+@@ -38,7 +46,7 @@
+     return '';
+   }
+ 
+-  return normalizeMermaidSource(attributeReader.getAttribute(MERMAID_SOURCE_ATTRIBUTE) ?? '');
++  return decodeMermaidSource(attributeReader.getAttribute(MERMAID_SOURCE_ATTRIBUTE));
+ }
+ 
+ function readMermaidErrorMessage(error: unknown): string {
+@@ -49,18 +57,22 @@
+   return 'Unable to render Mermaid diagram.';
+ }
+ 
+-function ensureMermaidInitialized(): void {
+-  if (mermaidInitialized) {
+-    return;
++async function getMermaidApi(): Promise<typeof import('mermaid')['default']> {
++  if (!mermaidApiPromise) {
++    mermaidApiPromise = import('mermaid').then((module) => module.default);
+   }
+ 
+-  mermaid.initialize({
+-    startOnLoad: false,
+-    securityLevel: 'strict',
+-    suppressErrorRendering: true
+-  });
++  const mermaidApi = await mermaidApiPromise;
++  if (!mermaidInitialized) {
++    mermaidApi.initialize({
++      startOnLoad: false,
++      securityLevel: 'strict',
++      suppressErrorRendering: true
++    });
++    mermaidInitialized = true;
++  }
+ 
+-  mermaidInitialized = true;
++  return mermaidApi;
+ }
+ 
+ function getMermaidStartLine(source: string): string {
+@@ -143,11 +155,9 @@
+   let destroyed = false;
+   const renderId = `hyperdoc-mermaid-${mermaidRenderCount++}`;
+ 
+-  ensureMermaidInitialized();
+-
+-  void mermaid
+-    .render(renderId, source)
+-    .then((result) => {
++  void getMermaidApi()
++    .then((mermaidApi) => mermaidApi.render(renderId, source))
++    .then((result: { svg: string }) => {
+       if (destroyed) {
+         return;
+       }
+@@ -205,9 +215,9 @@
+     return {
+       source: {
+         default: '',
+-        parseHTML: (element: Element) => element.getAttribute(MERMAID_SOURCE_ATTRIBUTE) ?? '',
++        parseHTML: (element: Element) => decodeMermaidSource(element.getAttribute(MERMAID_SOURCE_ATTRIBUTE)),
+         renderHTML: (attributes: { source?: string }) => ({
+-          [MERMAID_SOURCE_ATTRIBUTE]: String(attributes.source ?? '')
++          [MERMAID_SOURCE_ATTRIBUTE]: encodeMermaidSource(String(attributes.source ?? ''))
+         })
+       }
+     };
+@@ -254,7 +264,7 @@
+     }
+ 
+     const source = normalizeMermaidSource(token?.content ?? '');
+-    return `<${MERMAID_TAG} ${MERMAID_ATTRIBUTE}="true" ${MERMAID_SOURCE_ATTRIBUTE}="${escapeAttribute(source)}"></${MERMAID_TAG}>`;
++    return `<${MERMAID_TAG} ${MERMAID_ATTRIBUTE}="true" ${MERMAID_SOURCE_ATTRIBUTE}="${encodeMermaidSource(source)}"></${MERMAID_TAG}>`;
+   };
+ }
+ 
+diff --git a/packages/plugin-mermaid/src/plugin-mermaid.unit.test.ts b/packages/plugin-mermaid/src/plugin-mermaid.unit.test.ts
+index f70edca45da11954b81e9230da88316417794e46..bc6ec7f9ec9510376a1448b43e6743d2ff23e489
+--- a/packages/plugin-mermaid/src/plugin-mermaid.unit.test.ts
++++ b/packages/plugin-mermaid/src/plugin-mermaid.unit.test.ts
+@@ -27,7 +27,7 @@
+     const rendered = parser.render(['```mermaid', 'flowchart LR', 'A-->B', '```'].join('\n'));
+ 
+     expect(rendered).toContain('data-hyperdoc-mermaid="true"');
+-    expect(rendered).toContain('data-mermaid-source="flowchart LR');
++    expect(rendered).toContain('data-mermaid-source="flowchart%20LR%0AA--%3EB"');
+   });
+ 
+   it('serializes mermaid placeholders back to fenced mermaid markdown', () => {
+@@ -35,7 +35,7 @@
+     installMermaidTurndownRules(serializer);
+ 
+     const markdown = serializer.turndown(
+-      '<div data-hyperdoc-mermaid="true" data-mermaid-source="flowchart LR\nA--&gt;B"></div>'
++      '<div data-hyperdoc-mermaid="true" data-mermaid-source="flowchart%20LR%0AA--%3EB">```mermaid\nflowchart LR\nA--&gt;B\n```</div>'
+     );
+ 
+     expect(markdown).toContain('```mermaid');
+
+codex
+A run-log write happened after the status/hash checks, so I’m making one final log-sync commit to ensure all generated artifacts are committed before finishing.
