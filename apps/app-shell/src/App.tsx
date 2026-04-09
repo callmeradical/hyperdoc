@@ -11,6 +11,9 @@ import {
   THEMES
 } from '@hyperdoc/themes';
 import { EditorPane } from './components/EditorPane';
+import { BranchSwitcher } from './components/BranchSwitcher';
+import { CommitList } from './components/CommitList';
+import { DiffViewer } from './components/DiffViewer';
 import { SidebarFileTree } from './components/SidebarFileTree';
 import { StatusBar } from './components/StatusBar';
 import { TabBar } from './components/TabBar';
@@ -19,7 +22,15 @@ import {
   EDITOR_MODE_OPTIONS,
   resolveEditorModePreference
 } from './editorModes';
-import { gitClient, isNonGitError, RepoInfo, RepoStatusResponse } from './gitClient';
+import {
+  CommitLogEntry,
+  FileDiffResponse,
+  gitClient,
+  isNonGitError,
+  RepoBranch,
+  RepoInfo,
+  RepoStatusResponse
+} from './gitClient';
 import { planImageAsset } from './mediaAssets';
 
 type Route =
@@ -34,6 +45,11 @@ type Route =
   | {
       kind: 'settings';
       repoId: string;
+    }
+  | {
+      kind: 'history';
+      repoId: string;
+      filePath: string;
     };
 
 interface RepoRegistryEntry {
@@ -60,6 +76,25 @@ interface TabState {
 interface InitPrompt {
   path: string;
   details: string;
+}
+
+interface BranchPanelState {
+  isLoading: boolean;
+  isPushing: boolean;
+  isPulling: boolean;
+  branches: RepoBranch[];
+  errorMessage: string | null;
+  draftBranchName: string;
+}
+
+interface FileHistoryState {
+  isLoading: boolean;
+  commits: CommitLogEntry[];
+  errorMessage: string | null;
+  selectedCommitHash: string | null;
+  diff: FileDiffResponse | null;
+  diffIsLoading: boolean;
+  diffErrorMessage: string | null;
 }
 
 type RepoThemeOverrides = Record<string, string>;
@@ -120,6 +155,15 @@ function parseRoute(pathname: string): Route {
     };
   }
 
+  const historyMatch = pathname.match(/^\/repo\/([^/]+)\/history\/(.+)$/);
+  if (historyMatch) {
+    return {
+      kind: 'history',
+      repoId: decodeRouteSegment(historyMatch[1]),
+      filePath: decodeFilePath(historyMatch[2])
+    };
+  }
+
   const workspaceMatch = pathname.match(/^\/repo\/([^/]+)\/file(?:\/(.*))?$/);
   if (workspaceMatch) {
     const repoId = decodeRouteSegment(workspaceMatch[1]);
@@ -145,6 +189,10 @@ function buildWorkspacePath(repoId: string, filePath: string | null): string {
 
 function buildSettingsPath(repoId: string): string {
   return `/repo/${encodeURIComponent(repoId)}/settings`;
+}
+
+function buildHistoryPath(repoId: string, filePath: string): string {
+  return `/repo/${encodeURIComponent(repoId)}/history/${encodeFilePath(filePath)}`;
 }
 
 function normalizeInputPath(value: string): string {
@@ -414,13 +462,33 @@ export function App() {
   const [repoStatus, setRepoStatus] = useState<RepoStatusResponse | null>(null);
   const [tabOrder, setTabOrder] = useState<string[]>([]);
   const [tabs, setTabs] = useState<Record<string, TabState>>({});
+  const [branchPanelState, setBranchPanelState] = useState<BranchPanelState>({
+    isLoading: false,
+    isPushing: false,
+    isPulling: false,
+    branches: [],
+    errorMessage: null,
+    draftBranchName: 'draft/spec-v2'
+  });
+  const [fileHistoryState, setFileHistoryState] = useState<FileHistoryState>({
+    isLoading: false,
+    commits: [],
+    errorMessage: null,
+    selectedCommitHash: null,
+    diff: null,
+    diffIsLoading: false,
+    diffErrorMessage: null
+  });
+  const [manualCommitMessage, setManualCommitMessage] = useState('Update workspace changes');
+  const [isCommitting, setIsCommitting] = useState(false);
   const [lastAction, setLastAction] = useState<string | null>(null);
 
   const activeRepo =
-    route.kind === 'workspace' || route.kind === 'settings'
+    route.kind === 'workspace' || route.kind === 'settings' || route.kind === 'history'
       ? repoRegistry.find((entry) => entry.id === route.repoId) ?? null
       : null;
   const activeFilePath = route.kind === 'workspace' ? route.filePath : null;
+  const historyFilePath = route.kind === 'history' ? route.filePath : null;
   const settingsRepoId = route.kind === 'settings' ? route.repoId : null;
 
   const systemThemeKey = useMemo(() => getDefaultThemeKey(prefersDarkMode), [prefersDarkMode]);
@@ -542,6 +610,31 @@ export function App() {
     }
   }, []);
 
+  const refreshBranches = useCallback(async (repoPath: string) => {
+    setBranchPanelState((current) => ({
+      ...current,
+      isLoading: true,
+      errorMessage: null
+    }));
+
+    try {
+      const branches = await gitClient.repoBranchList(repoPath);
+      setBranchPanelState((current) => ({
+        ...current,
+        isLoading: false,
+        branches,
+        errorMessage: null
+      }));
+    } catch (error) {
+      setBranchPanelState((current) => ({
+        ...current,
+        isLoading: false,
+        branches: [],
+        errorMessage: summarizeError(error)
+      }));
+    }
+  }, []);
+
   const loadTab = useCallback(async (repoPath: string, filePath: string) => {
     setTabs((currentTabs) => {
       const currentTab = currentTabs[filePath];
@@ -580,6 +673,45 @@ export function App() {
     }
   }, []);
 
+  const loadFileHistory = useCallback(
+    async (repoPath: string, filePath: string, preferredCommitHash: string | null = null) => {
+      setFileHistoryState((current) => ({
+        ...current,
+        isLoading: true,
+        errorMessage: null
+      }));
+
+      try {
+        const commits = await gitClient.repoFileLog(repoPath, filePath, 100);
+        const nextSelectedCommitHash =
+          preferredCommitHash && commits.some((entry) => entry.hash === preferredCommitHash)
+            ? preferredCommitHash
+            : commits[0]?.hash ?? null;
+
+        setFileHistoryState((current) => ({
+          ...current,
+          isLoading: false,
+          commits,
+          errorMessage: null,
+          selectedCommitHash: nextSelectedCommitHash,
+          diff: nextSelectedCommitHash === current.selectedCommitHash ? current.diff : null,
+          diffErrorMessage: null
+        }));
+      } catch (error) {
+        setFileHistoryState((current) => ({
+          ...current,
+          isLoading: false,
+          commits: [],
+          errorMessage: summarizeError(error),
+          selectedCommitHash: null,
+          diff: null,
+          diffErrorMessage: null
+        }));
+      }
+    },
+    []
+  );
+
   const seedRepoFiles = useCallback(
     async (repoPath: string, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
       const existingFiles = await gitClient.repoFiles(repoPath);
@@ -606,7 +738,7 @@ export function App() {
   );
 
   useEffect(() => {
-    if (!activeRepo || (route.kind !== 'workspace' && route.kind !== 'settings')) {
+    if (!activeRepo || (route.kind !== 'workspace' && route.kind !== 'settings' && route.kind !== 'history')) {
       setRepoFilesState({
         isLoading: false,
         files: [],
@@ -615,6 +747,25 @@ export function App() {
       setRepoStatus(null);
       setTabOrder([]);
       setTabs({});
+      setBranchPanelState({
+        isLoading: false,
+        isPushing: false,
+        isPulling: false,
+        branches: [],
+        errorMessage: null,
+        draftBranchName: 'draft/spec-v2'
+      });
+      setFileHistoryState({
+        isLoading: false,
+        commits: [],
+        errorMessage: null,
+        selectedCommitHash: null,
+        diff: null,
+        diffIsLoading: false,
+        diffErrorMessage: null
+      });
+      setManualCommitMessage('Update workspace changes');
+      setIsCommitting(false);
       setLastAction(null);
       return;
     }
@@ -678,6 +829,77 @@ export function App() {
 
     void loadTab(activeRepo.rootPath, activeFilePath);
   }, [activeFilePath, activeRepo, loadTab, route.kind]);
+
+  useEffect(() => {
+    if (!activeRepo) {
+      return;
+    }
+
+    if (route.kind !== 'workspace' && route.kind !== 'history' && route.kind !== 'settings') {
+      return;
+    }
+
+    void refreshBranches(activeRepo.rootPath);
+  }, [activeRepo, refreshBranches, route.kind]);
+
+  useEffect(() => {
+    if (!activeRepo || route.kind !== 'history') {
+      setFileHistoryState({
+        isLoading: false,
+        commits: [],
+        errorMessage: null,
+        selectedCommitHash: null,
+        diff: null,
+        diffIsLoading: false,
+        diffErrorMessage: null
+      });
+      return;
+    }
+
+    void loadFileHistory(activeRepo.rootPath, route.filePath);
+  }, [activeRepo, loadFileHistory, route]);
+
+  useEffect(() => {
+    if (!activeRepo || route.kind !== 'history') {
+      return;
+    }
+
+    const selectedCommitHash = fileHistoryState.selectedCommitHash;
+    if (!selectedCommitHash) {
+      setFileHistoryState((current) => ({
+        ...current,
+        diff: null,
+        diffIsLoading: false,
+        diffErrorMessage: null
+      }));
+      return;
+    }
+
+    setFileHistoryState((current) => ({
+      ...current,
+      diffIsLoading: true,
+      diffErrorMessage: null
+    }));
+
+    gitClient
+      .repoFileDiff(activeRepo.rootPath, route.filePath, selectedCommitHash)
+      .then((diff) => {
+        setFileHistoryState((current) => ({
+          ...current,
+          diff,
+          diffIsLoading: false,
+          diffErrorMessage: null
+        }));
+      })
+      .catch((error) => {
+        setFileHistoryState((current) => ({
+          ...current,
+          diff: null,
+          diffIsLoading: false,
+          diffErrorMessage: summarizeError(error)
+        }));
+      });
+  }, [activeRepo, fileHistoryState.selectedCommitHash, route]);
 
   const openWorkspaceRepo = useCallback(
     (repo: RepoInfo, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
@@ -760,8 +982,7 @@ export function App() {
       setWelcomeBusyAction('clone');
 
       try {
-        const repo = await gitClient.repoInit(destinationPath);
-        await seedRepoFiles(repo.rootPath, 'clone', remoteUrl);
+        const repo = await gitClient.repoClone(remoteUrl, destinationPath);
         openWorkspaceRepo(repo, 'clone', remoteUrl);
       } catch (error) {
         setWelcomeErrorMessage(`Clone setup failed: ${summarizeError(error)}`);
@@ -769,7 +990,7 @@ export function App() {
         setWelcomeBusyAction(null);
       }
     },
-    [cloneDestinationPath, cloneRemoteUrl, openWorkspaceRepo, seedRepoFiles]
+    [cloneDestinationPath, cloneRemoteUrl, openWorkspaceRepo]
   );
 
   const handleCreateManagedRepo = useCallback(
@@ -853,6 +1074,266 @@ export function App() {
 
     navigate(buildSettingsPath(activeRepo.id));
   }, [activeRepo, navigate]);
+
+  const handleOpenHistory = useCallback(() => {
+    if (!activeRepo || !activeFilePath) {
+      return;
+    }
+
+    navigate(buildHistoryPath(activeRepo.id, activeFilePath));
+  }, [activeFilePath, activeRepo, navigate]);
+
+  const handleHistoryCommitSelection = useCallback((commitHash: string) => {
+    setFileHistoryState((current) => ({
+      ...current,
+      selectedCommitHash: commitHash,
+      diff: null,
+      diffErrorMessage: null
+    }));
+  }, []);
+
+  const handleBranchDraftChange = useCallback((nextValue: string) => {
+    setBranchPanelState((current) => ({
+      ...current,
+      draftBranchName: nextValue
+    }));
+  }, []);
+
+  const handleCreateBranch = useCallback(async () => {
+    if (!activeRepo) {
+      return;
+    }
+
+    const branchName = branchPanelState.draftBranchName.trim();
+    if (!branchName) {
+      setBranchPanelState((current) => ({
+        ...current,
+        errorMessage: 'Branch name cannot be empty.'
+      }));
+      return;
+    }
+
+    setBranchPanelState((current) => ({
+      ...current,
+      isLoading: true,
+      errorMessage: null
+    }));
+
+    try {
+      await gitClient.repoBranchCreate(activeRepo.rootPath, branchName, true);
+      await Promise.all([
+        refreshBranches(activeRepo.rootPath),
+        refreshRepoStatus(activeRepo.rootPath),
+        refreshRepoFiles(activeRepo.rootPath)
+      ]);
+
+      if (route.kind === 'workspace' && activeFilePath) {
+        await loadTab(activeRepo.rootPath, activeFilePath);
+      }
+
+      if (route.kind === 'history' && historyFilePath) {
+        await loadFileHistory(activeRepo.rootPath, historyFilePath);
+      }
+
+      setLastAction(`Switched to branch ${branchName}`);
+    } catch (error) {
+      setBranchPanelState((current) => ({
+        ...current,
+        isLoading: false,
+        errorMessage: summarizeError(error)
+      }));
+    }
+  }, [
+    activeFilePath,
+    activeRepo,
+    branchPanelState.draftBranchName,
+    historyFilePath,
+    loadFileHistory,
+    loadTab,
+    refreshBranches,
+    refreshRepoFiles,
+    refreshRepoStatus,
+    route.kind
+  ]);
+
+  const handleSwitchBranch = useCallback(
+    async (branchName: string) => {
+      if (!activeRepo) {
+        return;
+      }
+
+      setBranchPanelState((current) => ({
+        ...current,
+        isLoading: true,
+        errorMessage: null
+      }));
+
+      try {
+        await gitClient.repoBranchSwitch(activeRepo.rootPath, branchName);
+        await Promise.all([
+          refreshBranches(activeRepo.rootPath),
+          refreshRepoStatus(activeRepo.rootPath),
+          refreshRepoFiles(activeRepo.rootPath)
+        ]);
+
+        if (route.kind === 'workspace' && activeFilePath) {
+          await loadTab(activeRepo.rootPath, activeFilePath);
+        }
+
+        if (route.kind === 'history' && historyFilePath) {
+          await loadFileHistory(activeRepo.rootPath, historyFilePath);
+        }
+
+        setLastAction(`Switched to branch ${branchName}`);
+      } catch (error) {
+        setBranchPanelState((current) => ({
+          ...current,
+          isLoading: false,
+          errorMessage: summarizeError(error)
+        }));
+      }
+    },
+    [
+      activeFilePath,
+      activeRepo,
+      historyFilePath,
+      loadFileHistory,
+      loadTab,
+      refreshBranches,
+      refreshRepoFiles,
+      refreshRepoStatus,
+      route.kind
+    ]
+  );
+
+  const handlePull = useCallback(async () => {
+    if (!activeRepo) {
+      return;
+    }
+
+    setBranchPanelState((current) => ({
+      ...current,
+      isPulling: true,
+      errorMessage: null
+    }));
+
+    try {
+      const response = await gitClient.repoPull(activeRepo.rootPath);
+      await Promise.all([
+        refreshRepoStatus(activeRepo.rootPath),
+        refreshRepoFiles(activeRepo.rootPath),
+        refreshBranches(activeRepo.rootPath)
+      ]);
+
+      if (route.kind === 'workspace' && activeFilePath) {
+        await loadTab(activeRepo.rootPath, activeFilePath);
+      }
+
+      if (route.kind === 'history' && historyFilePath) {
+        await loadFileHistory(activeRepo.rootPath, historyFilePath);
+      }
+
+      setLastAction(`Pull (${response.branch}): ${response.message}`);
+      setBranchPanelState((current) => ({
+        ...current,
+        isPulling: false
+      }));
+    } catch (error) {
+      setBranchPanelState((current) => ({
+        ...current,
+        isPulling: false,
+        errorMessage: summarizeError(error)
+      }));
+    }
+  }, [
+    activeFilePath,
+    activeRepo,
+    historyFilePath,
+    loadFileHistory,
+    loadTab,
+    refreshBranches,
+    refreshRepoFiles,
+    refreshRepoStatus,
+    route.kind
+  ]);
+
+  const handlePush = useCallback(async () => {
+    if (!activeRepo) {
+      return;
+    }
+
+    setBranchPanelState((current) => ({
+      ...current,
+      isPushing: true,
+      errorMessage: null
+    }));
+
+    try {
+      const response = await gitClient.repoPush(activeRepo.rootPath);
+      if (response.status === 'rejected_non_fast_forward') {
+        setBranchPanelState((current) => ({
+          ...current,
+          isPushing: false,
+          errorMessage: response.remediation ?? response.message
+        }));
+        setLastAction(response.message);
+        return;
+      }
+
+      setLastAction(`Push (${response.branch}): ${response.message}`);
+      setBranchPanelState((current) => ({
+        ...current,
+        isPushing: false
+      }));
+    } catch (error) {
+      setBranchPanelState((current) => ({
+        ...current,
+        isPushing: false,
+        errorMessage: summarizeError(error)
+      }));
+    }
+  }, [activeRepo]);
+
+  const handleCommit = useCallback(async () => {
+    if (!activeRepo) {
+      return;
+    }
+
+    const normalizedMessage = manualCommitMessage.trim();
+    if (!normalizedMessage) {
+      setLastAction('Commit message cannot be empty.');
+      return;
+    }
+
+    setIsCommitting(true);
+    try {
+      const commit = await gitClient.repoCommit(activeRepo.rootPath, normalizedMessage);
+      await Promise.all([
+        refreshRepoStatus(activeRepo.rootPath),
+        refreshRepoFiles(activeRepo.rootPath),
+        refreshBranches(activeRepo.rootPath)
+      ]);
+
+      if (route.kind === 'history' && historyFilePath) {
+        await loadFileHistory(activeRepo.rootPath, historyFilePath, commit.hash);
+      }
+
+      setLastAction(`Committed ${commit.hash.slice(0, 8)}: ${commit.message}`);
+    } catch (error) {
+      setLastAction(`Commit failed: ${summarizeError(error)}`);
+    } finally {
+      setIsCommitting(false);
+    }
+  }, [
+    activeRepo,
+    historyFilePath,
+    loadFileHistory,
+    manualCommitMessage,
+    refreshBranches,
+    refreshRepoFiles,
+    refreshRepoStatus,
+    route.kind
+  ]);
 
   const handlePreviewThemeSelection = useCallback((themeKey: string) => {
     setThemePreviewKey(themeKey);
@@ -1174,6 +1655,73 @@ export function App() {
     );
   }
 
+  if (route.kind === 'history') {
+    return (
+      <main className="workspace-layout">
+        <header className="workspace-header">
+          <div>
+            <h1>{activeRepo.label} History</h1>
+            <p>{activeRepo.rootPath}</p>
+            <p>File: {route.filePath}</p>
+          </div>
+          <div className="workspace-header-actions">
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => navigate(buildWorkspacePath(activeRepo.id, route.filePath), true)}
+            >
+              Back to file
+            </button>
+            <button type="button" className="button-secondary" onClick={() => navigate('/welcome')}>
+              Back to welcome
+            </button>
+          </div>
+        </header>
+
+        <section className="history-layout">
+          <BranchSwitcher
+            branches={branchPanelState.branches}
+            isLoading={branchPanelState.isLoading}
+            errorMessage={branchPanelState.errorMessage}
+            isPushing={branchPanelState.isPushing}
+            isPulling={branchPanelState.isPulling}
+            draftBranchName={branchPanelState.draftBranchName}
+            onDraftBranchNameChange={handleBranchDraftChange}
+            onCreateBranch={handleCreateBranch}
+            onSwitchBranch={handleSwitchBranch}
+            onRefreshBranches={() => void refreshBranches(activeRepo.rootPath)}
+            onPush={() => void handlePush()}
+            onPull={() => void handlePull()}
+          />
+
+          <CommitList
+            commits={fileHistoryState.commits}
+            isLoading={fileHistoryState.isLoading}
+            errorMessage={fileHistoryState.errorMessage}
+            selectedCommitHash={fileHistoryState.selectedCommitHash}
+            onSelectCommit={handleHistoryCommitSelection}
+          />
+
+          <DiffViewer
+            diff={fileHistoryState.diff}
+            isLoading={fileHistoryState.diffIsLoading}
+            errorMessage={fileHistoryState.diffErrorMessage}
+          />
+        </section>
+
+        <StatusBar
+          repoLabel={activeRepo.label}
+          branch={repoStatus?.branch ?? null}
+          detachedHead={repoStatus?.detachedHead ?? false}
+          hasConflicts={repoStatus?.hasConflicts ?? false}
+          changedFiles={repoStatus?.entries.length ?? 0}
+          activeFileState={describeActiveFileState(repoStatus, route.filePath)}
+          lastAction={lastAction}
+        />
+      </main>
+    );
+  }
+
   if (route.kind === 'settings') {
     const selectedThemeKey = themePreviewKey ?? activeRepoThemeOverride ?? systemThemeKey;
     const selectedTheme =
@@ -1317,6 +1865,18 @@ export function App() {
           <p>Editor mode: {EDITOR_MODE_LABELS[activeEditorMode]}</p>
         </div>
         <div className="workspace-header-actions">
+          <div className="commit-controls">
+            <input
+              type="text"
+              value={manualCommitMessage}
+              onChange={(event) => setManualCommitMessage(event.target.value)}
+              placeholder="Commit message"
+              aria-label="Commit message"
+            />
+            <button type="button" onClick={() => void handleCommit()} disabled={isCommitting}>
+              {isCommitting ? 'Committing...' : 'Commit'}
+            </button>
+          </div>
           <div className="mode-toggle-group" role="radiogroup" aria-label="Workspace editing mode">
             {EDITOR_MODE_OPTIONS.map((modeOption) => {
               const selected = activeEditorMode === modeOption.value;
@@ -1334,6 +1894,14 @@ export function App() {
               );
             })}
           </div>
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={handleOpenHistory}
+            disabled={!activeFilePath}
+          >
+            File history
+          </button>
           <button type="button" className="button-secondary" onClick={handleOpenSettings}>
             Theme settings
           </button>
@@ -1353,6 +1921,20 @@ export function App() {
         />
 
         <section className="workspace-main">
+          <BranchSwitcher
+            branches={branchPanelState.branches}
+            isLoading={branchPanelState.isLoading}
+            errorMessage={branchPanelState.errorMessage}
+            isPushing={branchPanelState.isPushing}
+            isPulling={branchPanelState.isPulling}
+            draftBranchName={branchPanelState.draftBranchName}
+            onDraftBranchNameChange={handleBranchDraftChange}
+            onCreateBranch={handleCreateBranch}
+            onSwitchBranch={handleSwitchBranch}
+            onRefreshBranches={() => void refreshBranches(activeRepo.rootPath)}
+            onPush={() => void handlePush()}
+            onPull={() => void handlePull()}
+          />
           <TabBar tabs={workspaceTabs} onSelect={handleSelectTab} onClose={handleCloseTab} />
           <EditorPane
             filePath={activeFilePath}

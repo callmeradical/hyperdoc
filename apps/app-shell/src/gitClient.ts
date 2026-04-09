@@ -28,6 +28,53 @@ export interface RepoStatusResponse {
   entries: RepoStatusEntry[];
 }
 
+export interface CommitResponse {
+  hash: string;
+  message: string;
+  changedFiles: string[];
+}
+
+export interface CommitLogEntry {
+  hash: string;
+  message: string;
+  author: string;
+  timestamp: number;
+  changedFiles: string[];
+}
+
+export interface RepoBranch {
+  name: string;
+  isCurrent: boolean;
+}
+
+export interface RepoBranchChangeResponse {
+  currentBranch: string;
+}
+
+export type RepoPushStatus = 'pushed' | 'rejected_non_fast_forward';
+
+export interface RepoPushResponse {
+  status: RepoPushStatus;
+  branch: string;
+  message: string;
+  remediation: string | null;
+}
+
+export type RepoPullStatus = 'fast_forwarded' | 'up_to_date' | 'manual_merge_required';
+
+export interface RepoPullResponse {
+  status: RepoPullStatus;
+  branch: string;
+  message: string;
+}
+
+export interface FileDiffResponse {
+  filePath: string;
+  commitHash: string;
+  previousCommitHash: string | null;
+  patch: string;
+}
+
 export interface AutoCommitConfig {
   enabled: boolean;
   debounceMs: number;
@@ -49,6 +96,7 @@ export class GitClientError extends Error {
 export interface GitClient {
   repoOpen(path: string): Promise<RepoInfo>;
   repoInit(path: string): Promise<RepoInfo>;
+  repoClone(remoteUrl: string, destinationPath: string): Promise<RepoInfo>;
   repoFiles(repoPath: string): Promise<string[]>;
   fileRead(repoPath: string, filePath: string): Promise<FileReadResponse>;
   fileWrite(
@@ -64,6 +112,19 @@ export interface GitClient {
     autoCommit?: AutoCommitConfig
   ): Promise<FileWriteResponse>;
   repoStatus(repoPath: string): Promise<RepoStatusResponse>;
+  repoCommit(repoPath: string, message: string): Promise<CommitResponse>;
+  repoLog(repoPath: string, limit?: number): Promise<CommitLogEntry[]>;
+  repoFileLog(repoPath: string, filePath: string, limit?: number): Promise<CommitLogEntry[]>;
+  repoFileDiff(repoPath: string, filePath: string, commitHash: string): Promise<FileDiffResponse>;
+  repoPull(repoPath: string): Promise<RepoPullResponse>;
+  repoPush(repoPath: string): Promise<RepoPushResponse>;
+  repoBranchList(repoPath: string): Promise<RepoBranch[]>;
+  repoBranchCreate(
+    repoPath: string,
+    branchName: string,
+    switchAfterCreate?: boolean
+  ): Promise<RepoBranchChangeResponse>;
+  repoBranchSwitch(repoPath: string, branchName: string): Promise<RepoBranchChangeResponse>;
 }
 
 interface RawRepoInfo {
@@ -84,11 +145,66 @@ interface RawRepoStatusResponse {
   entries: RepoStatusEntry[];
 }
 
+interface RawCommitResponse {
+  hash: string;
+  message: string;
+  changed_files: string[];
+}
+
+interface RawCommitLogEntry {
+  hash: string;
+  message: string;
+  author: string;
+  timestamp: number;
+  changed_files: string[];
+}
+
+interface RawRepoBranch {
+  name: string;
+  is_current: boolean;
+}
+
+interface RawRepoBranchChangeResponse {
+  current_branch: string;
+}
+
+interface RawRepoPushResponse {
+  status: RepoPushStatus;
+  branch: string;
+  message: string;
+  remediation: string | null;
+}
+
+interface RawRepoPullResponse {
+  status: RepoPullStatus;
+  branch: string;
+  message: string;
+}
+
+interface RawFileDiffResponse {
+  file_path: string;
+  commit_hash: string;
+  previous_commit_hash: string | null;
+  patch: string;
+}
+
+interface MockCommit {
+  hash: string;
+  message: string;
+  author: string;
+  timestamp: number;
+  changedFiles: string[];
+  filePatches: Record<string, string>;
+}
+
 interface MockRepo {
-  branch: string | null;
+  branch: string;
   detachedHead: boolean;
   files: Record<string, string>;
   dirtyFiles: string[];
+  branches: string[];
+  commits: MockCommit[];
+  remoteUrl: string | null;
 }
 
 interface MockState {
@@ -124,6 +240,63 @@ function mapRepoStatus(raw: RawRepoStatusResponse): RepoStatusResponse {
     detachedHead: raw.detached_head,
     hasConflicts: raw.has_conflicts,
     entries: raw.entries
+  };
+}
+
+function mapCommit(raw: RawCommitResponse): CommitResponse {
+  return {
+    hash: raw.hash,
+    message: raw.message,
+    changedFiles: raw.changed_files
+  };
+}
+
+function mapCommitLogEntry(raw: RawCommitLogEntry): CommitLogEntry {
+  return {
+    hash: raw.hash,
+    message: raw.message,
+    author: raw.author,
+    timestamp: raw.timestamp,
+    changedFiles: raw.changed_files
+  };
+}
+
+function mapRepoBranch(raw: RawRepoBranch): RepoBranch {
+  return {
+    name: raw.name,
+    isCurrent: raw.is_current
+  };
+}
+
+function mapRepoBranchChange(raw: RawRepoBranchChangeResponse): RepoBranchChangeResponse {
+  return {
+    currentBranch: raw.current_branch
+  };
+}
+
+function mapRepoPush(raw: RawRepoPushResponse): RepoPushResponse {
+  return {
+    status: raw.status,
+    branch: raw.branch,
+    message: raw.message,
+    remediation: raw.remediation
+  };
+}
+
+function mapRepoPull(raw: RawRepoPullResponse): RepoPullResponse {
+  return {
+    status: raw.status,
+    branch: raw.branch,
+    message: raw.message
+  };
+}
+
+function mapFileDiff(raw: RawFileDiffResponse): FileDiffResponse {
+  return {
+    filePath: raw.file_path,
+    commitHash: raw.commit_hash,
+    previousCommitHash: raw.previous_commit_hash,
+    patch: raw.patch
   };
 }
 
@@ -187,6 +360,15 @@ function createTauriClient(): GitClient {
       return mapRepoInfo(await invokeCommand<RawRepoInfo>('repo_init', { path }));
     },
 
+    async repoClone(remoteUrl, destinationPath) {
+      return mapRepoInfo(
+        await invokeCommand<RawRepoInfo>('repo_clone', {
+          remoteUrl,
+          destinationPath
+        })
+      );
+    },
+
     async repoFiles(repoPath) {
       return invokeCommand<string[]>('repo_files', { repoPath });
     },
@@ -240,6 +422,66 @@ function createTauriClient(): GitClient {
 
     async repoStatus(repoPath) {
       return mapRepoStatus(await invokeCommand<RawRepoStatusResponse>('repo_status', { repoPath }));
+    },
+
+    async repoCommit(repoPath, message) {
+      return mapCommit(await invokeCommand<RawCommitResponse>('repo_commit', { repoPath, message }));
+    },
+
+    async repoLog(repoPath, limit) {
+      const entries = await invokeCommand<RawCommitLogEntry[]>('repo_log', { repoPath, limit });
+      return entries.map(mapCommitLogEntry);
+    },
+
+    async repoFileLog(repoPath, filePath, limit) {
+      const entries = await invokeCommand<RawCommitLogEntry[]>('repo_file_log', {
+        repoPath,
+        filePath: normalizeRelativePath(filePath),
+        limit
+      });
+      return entries.map(mapCommitLogEntry);
+    },
+
+    async repoFileDiff(repoPath, filePath, commitHash) {
+      return mapFileDiff(
+        await invokeCommand<RawFileDiffResponse>('repo_file_diff', {
+          repoPath,
+          filePath: normalizeRelativePath(filePath),
+          commitHash
+        })
+      );
+    },
+
+    async repoPull(repoPath) {
+      return mapRepoPull(await invokeCommand<RawRepoPullResponse>('repo_pull', { repoPath }));
+    },
+
+    async repoPush(repoPath) {
+      return mapRepoPush(await invokeCommand<RawRepoPushResponse>('repo_push', { repoPath }));
+    },
+
+    async repoBranchList(repoPath) {
+      const branches = await invokeCommand<RawRepoBranch[]>('repo_branch_list', { repoPath });
+      return branches.map(mapRepoBranch);
+    },
+
+    async repoBranchCreate(repoPath, branchName, switchAfterCreate = true) {
+      return mapRepoBranchChange(
+        await invokeCommand<RawRepoBranchChangeResponse>('repo_branch_create', {
+          repoPath,
+          branchName,
+          switchAfterCreate
+        })
+      );
+    },
+
+    async repoBranchSwitch(repoPath, branchName) {
+      return mapRepoBranchChange(
+        await invokeCommand<RawRepoBranchChangeResponse>('repo_branch_switch', {
+          repoPath,
+          branchName
+        })
+      );
     }
   };
 }
@@ -249,7 +491,14 @@ function cloneMockRepo(repo: MockRepo): MockRepo {
     branch: repo.branch,
     detachedHead: repo.detachedHead,
     files: { ...repo.files },
-    dirtyFiles: [...repo.dirtyFiles]
+    dirtyFiles: [...repo.dirtyFiles],
+    branches: [...repo.branches],
+    commits: repo.commits.map((commit) => ({
+      ...commit,
+      changedFiles: [...commit.changedFiles],
+      filePatches: { ...commit.filePatches }
+    })),
+    remoteUrl: repo.remoteUrl
   };
 }
 
@@ -263,7 +512,10 @@ function defaultMockState(): MockState {
           'README.md': DEMO_REPO_MARKDOWN,
           'docs/spec.md': DEMO_SPEC_MARKDOWN
         },
-        dirtyFiles: []
+        dirtyFiles: [],
+        branches: ['main'],
+        commits: [],
+        remoteUrl: null
       }
     }
   };
@@ -287,19 +539,76 @@ function loadMockState(): MockState {
 
     const sanitizedRepos: Record<string, MockRepo> = {};
     for (const [path, repo] of Object.entries(parsed.repos)) {
-      if (
-        typeof path !== 'string' ||
-        !repo ||
-        typeof repo !== 'object' ||
-        typeof repo.branch !== 'string' && repo.branch !== null ||
-        typeof repo.detachedHead !== 'boolean' ||
-        !repo.files ||
-        !repo.dirtyFiles
-      ) {
+      if (typeof path !== 'string' || !repo || typeof repo !== 'object') {
         continue;
       }
 
-      sanitizedRepos[path] = cloneMockRepo(repo as MockRepo);
+      const branch = typeof repo.branch === 'string' && repo.branch ? repo.branch : 'main';
+      const detachedHead = typeof repo.detachedHead === 'boolean' ? repo.detachedHead : false;
+      const files: Record<string, string> =
+        repo.files && typeof repo.files === 'object'
+          ? Object.fromEntries(
+              Object.entries(repo.files as Record<string, unknown>).filter(
+                ([filePath, value]) => typeof filePath === 'string' && typeof value === 'string'
+              )
+            ) as Record<string, string>
+          : {};
+      const dirtyFiles = Array.isArray(repo.dirtyFiles)
+        ? repo.dirtyFiles.filter((entry): entry is string => typeof entry === 'string')
+        : [];
+      const branches = Array.isArray(repo.branches)
+        ? repo.branches.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)
+        : [branch];
+      const commits = Array.isArray(repo.commits)
+        ? repo.commits
+            .map((entry) => {
+              if (!entry || typeof entry !== 'object') {
+                return null;
+              }
+
+              const hash = typeof entry.hash === 'string' ? entry.hash : '';
+              const message = typeof entry.message === 'string' ? entry.message : '';
+              const author = typeof entry.author === 'string' ? entry.author : 'Hyperdoc Mock <mock@hyperdoc.local>';
+              const timestamp =
+                typeof entry.timestamp === 'number' ? entry.timestamp : Math.floor(Date.now() / 1000);
+              const changedFiles = Array.isArray(entry.changedFiles)
+                ? entry.changedFiles.filter((value): value is string => typeof value === 'string')
+                : [];
+              const filePatches: Record<string, string> =
+                entry.filePatches && typeof entry.filePatches === 'object'
+                  ? Object.fromEntries(
+                      Object.entries(entry.filePatches as Record<string, unknown>).filter(
+                        ([filePath, patch]) => typeof filePath === 'string' && typeof patch === 'string'
+                      )
+                    ) as Record<string, string>
+                  : {};
+
+              if (!hash || !message) {
+                return null;
+              }
+
+              return {
+                hash,
+                message,
+                author,
+                timestamp,
+                changedFiles,
+                filePatches
+              } satisfies MockCommit;
+            })
+            .filter((entry): entry is MockCommit => entry !== null)
+        : [];
+      const remoteUrl = typeof repo.remoteUrl === 'string' ? repo.remoteUrl : null;
+
+      sanitizedRepos[path] = {
+        branch,
+        detachedHead,
+        files,
+        dirtyFiles,
+        branches: Array.from(new Set([branch, ...branches])),
+        commits,
+        remoteUrl
+      };
     }
 
     if (!sanitizedRepos[DEMO_REPO_PATH]) {
@@ -345,6 +654,23 @@ function createMockClient(): GitClient {
     persistMockState(state);
   }
 
+  function buildMockPatch(filePath: string, contents: string): string {
+    const normalizedContent = contents.endsWith('\n') ? contents : `${contents}\n`;
+    const prefixed = normalizedContent
+      .split('\n')
+      .filter((line, index, lines) => !(index === lines.length - 1 && line === ''))
+      .map((line) => `+${line}`)
+      .join('\n');
+    return `diff --git a/${filePath} b/${filePath}\n--- a/${filePath}\n+++ b/${filePath}\n@@\n${prefixed}\n`;
+  }
+
+  function normalizeLimit(limit: number | undefined): number {
+    if (typeof limit !== 'number' || Number.isNaN(limit)) {
+      return 50;
+    }
+    return Math.max(0, Math.floor(limit));
+  }
+
   return {
     async repoOpen(path) {
       const repo = requireRepo(path);
@@ -369,7 +695,10 @@ function createMockClient(): GitClient {
         branch: 'main',
         detachedHead: false,
         files: {},
-        dirtyFiles: []
+        dirtyFiles: [],
+        branches: ['main'],
+        commits: [],
+        remoteUrl: null
       };
 
       updateRepo(path, repo);
@@ -378,6 +707,40 @@ function createMockClient(): GitClient {
         rootPath: path,
         currentBranch: repo.branch,
         detachedHead: repo.detachedHead
+      };
+    },
+
+    async repoClone(remoteUrl, destinationPath) {
+      if (state.repos[destinationPath]) {
+        throw new GitClientError(`Repository already exists at ${destinationPath}`, 'UNKNOWN');
+      }
+
+      const sourceRepo = state.repos[remoteUrl];
+      const baseRepo: MockRepo = sourceRepo
+        ? cloneMockRepo(sourceRepo)
+        : {
+            branch: 'main',
+            detachedHead: false,
+            files: {
+              'README.md': `# Cloned Workspace\n\nRemote: ${remoteUrl}\n`,
+              'docs/spec.md': '# Specification\n\n- [ ] Describe cloned project goals\n'
+            },
+            dirtyFiles: [],
+            branches: ['main'],
+            commits: [],
+            remoteUrl
+          };
+
+      updateRepo(destinationPath, {
+        ...baseRepo,
+        dirtyFiles: [],
+        remoteUrl
+      });
+
+      return {
+        rootPath: destinationPath,
+        currentBranch: baseRepo.branch,
+        detachedHead: baseRepo.detachedHead
       };
     },
 
@@ -456,6 +819,158 @@ function createMockClient(): GitClient {
             path,
             states: ['working_tree_modified']
           }))
+      };
+    },
+
+    async repoCommit(repoPath, message) {
+      const repo = requireRepo(repoPath);
+      const normalizedMessage = message.trim();
+      if (!normalizedMessage) {
+        throw new GitClientError('Commit message cannot be empty.', 'UNKNOWN');
+      }
+      if (repo.dirtyFiles.length === 0) {
+        throw new GitClientError('No changes available to commit.', 'UNKNOWN');
+      }
+
+      const timestamp = Math.floor(Date.now() / 1000);
+      const changedFiles = [...repo.dirtyFiles].sort();
+      const filePatches: Record<string, string> = {};
+      changedFiles.forEach((filePath) => {
+        filePatches[filePath] = buildMockPatch(filePath, repo.files[filePath] ?? '');
+      });
+
+      const commit: MockCommit = {
+        hash: `mock-${timestamp.toString(16)}-${Math.random().toString(16).slice(2, 10)}`,
+        message: normalizedMessage,
+        author: 'Hyperdoc Mock <mock@hyperdoc.local>',
+        timestamp,
+        changedFiles,
+        filePatches
+      };
+
+      updateRepo(repoPath, {
+        ...repo,
+        dirtyFiles: [],
+        commits: [commit, ...repo.commits]
+      });
+
+      return {
+        hash: commit.hash,
+        message: commit.message,
+        changedFiles: commit.changedFiles
+      };
+    },
+
+    async repoLog(repoPath, limit) {
+      const repo = requireRepo(repoPath);
+      return repo.commits.slice(0, normalizeLimit(limit)).map((commit) => ({
+        hash: commit.hash,
+        message: commit.message,
+        author: commit.author,
+        timestamp: commit.timestamp,
+        changedFiles: [...commit.changedFiles]
+      }));
+    },
+
+    async repoFileLog(repoPath, filePath, limit) {
+      const repo = requireRepo(repoPath);
+      const normalized = normalizeRelativePath(filePath);
+      return repo.commits
+        .filter((commit) => commit.changedFiles.includes(normalized))
+        .slice(0, normalizeLimit(limit))
+        .map((commit) => ({
+          hash: commit.hash,
+          message: commit.message,
+          author: commit.author,
+          timestamp: commit.timestamp,
+          changedFiles: [...commit.changedFiles]
+        }));
+    },
+
+    async repoFileDiff(repoPath, filePath, commitHash) {
+      const repo = requireRepo(repoPath);
+      const normalized = normalizeRelativePath(filePath);
+      const commit = repo.commits.find((entry) => entry.hash === commitHash);
+      if (!commit) {
+        throw new GitClientError(`Commit not found: ${commitHash}`, 'UNKNOWN');
+      }
+
+      return {
+        filePath: normalized,
+        commitHash: commit.hash,
+        previousCommitHash: null,
+        patch:
+          commit.filePatches[normalized] ??
+          `No textual diff for ${normalized} in commit ${commit.hash}.`
+      };
+    },
+
+    async repoPull(repoPath) {
+      const repo = requireRepo(repoPath);
+      return {
+        status: 'up_to_date',
+        branch: repo.branch,
+        message: 'Already up to date with origin.'
+      };
+    },
+
+    async repoPush(repoPath) {
+      const repo = requireRepo(repoPath);
+      return {
+        status: 'pushed',
+        branch: repo.branch,
+        message: 'Pushed local commits to origin.',
+        remediation: null
+      };
+    },
+
+    async repoBranchList(repoPath) {
+      const repo = requireRepo(repoPath);
+      return repo.branches
+        .slice()
+        .sort()
+        .map((name) => ({
+          name,
+          isCurrent: name === repo.branch
+        }));
+    },
+
+    async repoBranchCreate(repoPath, branchName, switchAfterCreate = true) {
+      const repo = requireRepo(repoPath);
+      const normalizedBranchName = branchName.trim();
+      if (!normalizedBranchName) {
+        throw new GitClientError('Branch name cannot be empty.', 'UNKNOWN');
+      }
+      if (repo.branches.includes(normalizedBranchName)) {
+        throw new GitClientError(`Branch ${normalizedBranchName} already exists.`, 'UNKNOWN');
+      }
+
+      const nextBranch = switchAfterCreate ? normalizedBranchName : repo.branch;
+      updateRepo(repoPath, {
+        ...repo,
+        branch: nextBranch,
+        branches: [...repo.branches, normalizedBranchName]
+      });
+
+      return {
+        currentBranch: nextBranch
+      };
+    },
+
+    async repoBranchSwitch(repoPath, branchName) {
+      const repo = requireRepo(repoPath);
+      const normalizedBranchName = branchName.trim();
+      if (!repo.branches.includes(normalizedBranchName)) {
+        throw new GitClientError(`Branch ${normalizedBranchName} does not exist.`, 'UNKNOWN');
+      }
+
+      updateRepo(repoPath, {
+        ...repo,
+        branch: normalizedBranchName
+      });
+
+      return {
+        currentBranch: normalizedBranchName
       };
     }
   };

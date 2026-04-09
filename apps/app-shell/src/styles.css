@@ -265,7 +265,7 @@ p {
 
 .workspace-main {
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto auto 1fr;
   overflow: hidden;
 }
 
@@ -759,6 +759,107 @@ p {
   font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
 }
 
+.commit-controls {
+  display: inline-flex;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.commit-controls input {
+  width: min(280px, 45vw);
+}
+
+.branch-switcher {
+  border: 1px solid var(--line-200);
+  border-radius: 0.85rem;
+  background: var(--surface-panel-strong);
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.6rem;
+}
+
+.branch-switcher-actions {
+  display: flex;
+  gap: 0.45rem;
+}
+
+.branch-create-row {
+  display: grid;
+  gap: 0.45rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.branch-list,
+.commit-list-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.branch-item,
+.commit-item {
+  width: 100%;
+  border: 1px solid var(--line-200);
+  border-radius: 0.65rem;
+  background: var(--surface-panel-strong);
+  color: var(--ink-700);
+  text-align: left;
+}
+
+.branch-item-active,
+.commit-item-active {
+  border-color: var(--tab-active-border);
+  background: var(--tab-active-bg);
+  color: var(--ink-900);
+}
+
+.commit-item {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.history-layout {
+  min-height: 0;
+  display: grid;
+  gap: 0.8rem;
+  grid-template-columns: minmax(0, 260px) minmax(0, 330px) minmax(0, 1fr);
+}
+
+.history-commit-list,
+.history-diff-viewer {
+  border: 1px solid var(--line-200);
+  border-radius: 1rem;
+  background: var(--surface-panel);
+  min-height: 0;
+  overflow: auto;
+  padding: 0.6rem;
+  display: grid;
+  gap: 0.6rem;
+  align-content: start;
+}
+
+.diff-content {
+  display: grid;
+  gap: 0.6rem;
+  min-height: 0;
+}
+
+.diff-patch {
+  margin: 0;
+  border: 1px solid var(--line-200);
+  border-radius: 0.7rem;
+  background: #0f1720;
+  color: #e4edf7;
+  padding: 0.7rem;
+  font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow: auto;
+}
+
 .status-bar {
   border: 1px solid var(--line-200);
   border-radius: 1rem;
@@ -782,6 +883,10 @@ p {
 
   .theme-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .history-layout {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -813,6 +918,18 @@ p {
   }
 
   .theme-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .commit-controls {
+    width: 100%;
+  }
+
+  .commit-controls input {
+    width: 100%;
+  }
+
+  .branch-create-row {
     grid-template-columns: 1fr;
   }
 }

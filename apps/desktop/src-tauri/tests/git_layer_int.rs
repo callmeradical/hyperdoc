@@ -1,7 +1,9 @@
 use git2::Repository;
 use hyperdoc_desktop_lib::git_layer::{
-    file_write, file_write_bytes, repo_commit, repo_files, repo_init, repo_log, repo_open,
-    repo_status, AutoCommitConfig, AutoCommitManager, AutoCommitOutcome,
+    file_write, file_write_bytes, repo_branch_create, repo_branch_list, repo_branch_switch,
+    repo_clone, repo_commit, repo_file_diff, repo_file_log, repo_files, repo_init, repo_log,
+    repo_open, repo_pull, repo_push, repo_status, AutoCommitConfig, AutoCommitManager,
+    AutoCommitOutcome, RepoPullStatus, RepoPushStatus,
 };
 use std::fs;
 use std::path::Path;
@@ -72,6 +74,47 @@ fn head_file_contents(repo_path: &str, file_path: &str) -> String {
         .expect("object to blob");
 
     String::from_utf8(blob.content().to_vec()).expect("blob is utf-8")
+}
+
+fn setup_remote_fixture() -> (TempDir, String, String) {
+    let fixture_dir = tempdir().expect("create remote fixture tempdir");
+    let remote_path = fixture_dir.path().join("origin.git");
+    Repository::init_bare(&remote_path).expect("init bare remote");
+
+    let seed_path = fixture_dir.path().join("seed");
+    fs::create_dir_all(&seed_path).expect("create seed directory");
+    let manager = AutoCommitManager::default();
+    let seed_repo_path = seed_path.to_string_lossy().to_string();
+    repo_init(&seed_repo_path).expect("init seed repository");
+    file_write(
+        &seed_repo_path,
+        "README.md",
+        "# Seed\n",
+        Some(disabled_auto_commit()),
+        &manager,
+    )
+    .expect("write seed README");
+    repo_commit(&seed_repo_path, "Initial seed commit").expect("commit seed README");
+
+    let seed_repo = Repository::open(&seed_repo_path).expect("open seed repo");
+    let branch_name = seed_repo
+        .head()
+        .expect("seed head")
+        .shorthand()
+        .expect("seed branch shorthand")
+        .to_string();
+
+    let remote_url = remote_path.to_string_lossy().to_string();
+    let mut remote = seed_repo
+        .remote("origin", &remote_url)
+        .expect("configure seed remote");
+    let local_reference_name = format!("refs/heads/{branch_name}");
+    let refspec = format!("{local_reference_name}:{local_reference_name}");
+    remote
+        .push(&[&refspec], None)
+        .expect("push seed commit to bare remote");
+
+    (fixture_dir, remote_url, branch_name)
 }
 
 #[test]
@@ -168,7 +211,10 @@ fn repo_files_lists_markdown_files_from_nested_directories() {
     .expect("write non-markdown file");
 
     let files = repo_files(&repo_path).expect("list repository files");
-    assert_eq!(files, vec![String::from("README.md"), String::from("docs/spec.md")]);
+    assert_eq!(
+        files,
+        vec![String::from("README.md"), String::from("docs/spec.md")]
+    );
 }
 
 #[test]
@@ -343,4 +389,144 @@ fn auto_commit_blocks_when_head_is_detached() {
 
     let log_entries = repo_log(&repo_path, Some(20)).expect("log after detached save");
     assert_eq!(log_entries.len(), baseline_log_len);
+}
+
+#[test]
+fn clone_branch_and_file_history_workflow_succeeds() {
+    let (fixture_dir, remote_url, _seed_branch) = setup_remote_fixture();
+    let clone_path = fixture_dir.path().join("clone-workflow");
+    let clone_repo_path = clone_path.to_string_lossy().to_string();
+    let manager = AutoCommitManager::default();
+
+    let clone_info = repo_clone(&remote_url, &clone_repo_path).expect("clone repository");
+    assert_eq!(
+        fs::canonicalize(&clone_info.root_path).expect("canonical clone root"),
+        fs::canonicalize(&clone_repo_path).expect("canonical clone path")
+    );
+
+    let listed_branches = repo_branch_list(&clone_repo_path).expect("list branches");
+    assert!(!listed_branches.is_empty());
+    assert!(listed_branches.iter().any(|branch| branch.is_current));
+
+    let branch_change = repo_branch_create(&clone_repo_path, "draft/spec-v2", true)
+        .expect("create and switch branch");
+    assert_eq!(branch_change.current_branch, "draft/spec-v2");
+
+    let switched = repo_branch_switch(&clone_repo_path, "draft/spec-v2").expect("switch branch");
+    assert_eq!(switched.current_branch, "draft/spec-v2");
+
+    file_write(
+        &clone_repo_path,
+        "docs/spec.md",
+        "# Draft Spec v2\n\nUpdated from workflow test.\n",
+        Some(disabled_auto_commit()),
+        &manager,
+    )
+    .expect("write branch file");
+    repo_commit(&clone_repo_path, "Draft spec v2").expect("commit draft file");
+
+    let push_response = repo_push(&clone_repo_path).expect("push draft branch");
+    assert_eq!(push_response.status, RepoPushStatus::Pushed);
+
+    let remote_repo = Repository::open_bare(&remote_url).expect("open bare remote");
+    assert!(remote_repo
+        .find_reference("refs/heads/draft/spec-v2")
+        .is_ok());
+
+    let file_log = repo_file_log(&clone_repo_path, "docs/spec.md", Some(10)).expect("file log");
+    assert!(!file_log.is_empty());
+    assert_eq!(file_log[0].message, "Draft spec v2");
+
+    let file_diff =
+        repo_file_diff(&clone_repo_path, "docs/spec.md", &file_log[0].hash).expect("file diff");
+    assert_eq!(file_diff.file_path, "docs/spec.md");
+    assert!(file_diff.patch.contains("Draft Spec v2"));
+}
+
+#[test]
+fn push_and_pull_sync_between_two_local_clones() {
+    let (fixture_dir, remote_url, _seed_branch) = setup_remote_fixture();
+    let clone_a_path = fixture_dir.path().join("clone-a");
+    let clone_b_path = fixture_dir.path().join("clone-b");
+    let clone_a_repo_path = clone_a_path.to_string_lossy().to_string();
+    let clone_b_repo_path = clone_b_path.to_string_lossy().to_string();
+    let manager = AutoCommitManager::default();
+
+    repo_clone(&remote_url, &clone_a_repo_path).expect("clone A");
+    repo_clone(&remote_url, &clone_b_repo_path).expect("clone B");
+
+    file_write(
+        &clone_a_repo_path,
+        "README.md",
+        "# Seed\n\nUpdated by clone A.\n",
+        Some(disabled_auto_commit()),
+        &manager,
+    )
+    .expect("write README in clone A");
+    repo_commit(&clone_a_repo_path, "Clone A update").expect("commit clone A update");
+
+    let push_response = repo_push(&clone_a_repo_path).expect("push clone A update");
+    assert_eq!(push_response.status, RepoPushStatus::Pushed);
+
+    let pull_response = repo_pull(&clone_b_repo_path).expect("pull into clone B");
+    assert!(matches!(
+        pull_response.status,
+        RepoPullStatus::FastForwarded | RepoPullStatus::UpToDate
+    ));
+
+    let pulled_contents = head_file_contents(&clone_b_repo_path, "README.md");
+    assert_eq!(pulled_contents, "# Seed\n\nUpdated by clone A.\n");
+}
+
+#[test]
+fn non_fast_forward_push_returns_remediation_and_keeps_local_commit() {
+    let (fixture_dir, remote_url, _seed_branch) = setup_remote_fixture();
+    let clone_a_path = fixture_dir.path().join("clone-a-nff");
+    let clone_b_path = fixture_dir.path().join("clone-b-nff");
+    let clone_a_repo_path = clone_a_path.to_string_lossy().to_string();
+    let clone_b_repo_path = clone_b_path.to_string_lossy().to_string();
+    let manager = AutoCommitManager::default();
+
+    repo_clone(&remote_url, &clone_a_repo_path).expect("clone A");
+    repo_clone(&remote_url, &clone_b_repo_path).expect("clone B");
+
+    file_write(
+        &clone_a_repo_path,
+        "README.md",
+        "# Seed\n\nChange from clone A.\n",
+        Some(disabled_auto_commit()),
+        &manager,
+    )
+    .expect("write clone A change");
+    repo_commit(&clone_a_repo_path, "Clone A commit").expect("commit clone A change");
+    repo_push(&clone_a_repo_path).expect("push clone A change");
+
+    file_write(
+        &clone_b_repo_path,
+        "README.md",
+        "# Seed\n\nConflicting change from clone B.\n",
+        Some(disabled_auto_commit()),
+        &manager,
+    )
+    .expect("write clone B change");
+    repo_commit(&clone_b_repo_path, "Clone B commit").expect("commit clone B change");
+
+    let rejected_push = repo_push(&clone_b_repo_path).expect("non-fast-forward push response");
+    assert_eq!(rejected_push.status, RepoPushStatus::RejectedNonFastForward);
+    assert!(rejected_push
+        .message
+        .to_lowercase()
+        .contains("push rejected"));
+    assert!(rejected_push
+        .remediation
+        .as_deref()
+        .unwrap_or("")
+        .contains("Pull the latest remote commits"));
+
+    let local_log = repo_log(&clone_b_repo_path, Some(10)).expect("clone B log");
+    assert_eq!(local_log[0].message, "Clone B commit");
+    assert_eq!(
+        head_file_contents(&clone_b_repo_path, "README.md"),
+        "# Seed\n\nConflicting change from clone B.\n"
+    );
 }

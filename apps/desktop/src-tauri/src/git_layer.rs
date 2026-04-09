@@ -1,4 +1,7 @@
-use git2::{Commit, DiffOptions, IndexAddOption, Repository, Signature, Status, StatusOptions};
+use git2::{
+    build::CheckoutBuilder, BranchType, Commit, DiffFormat, DiffOptions, IndexAddOption,
+    Repository, Signature, Status, StatusOptions,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -9,6 +12,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_AUTO_COMMIT_DEBOUNCE_MS: u64 = 500;
 const DEFAULT_AUTO_COMMIT_MESSAGE_TEMPLATE: &str = "Auto-save {{file_path}} at {{timestamp}}";
+const DEFAULT_REPO_LOG_LIMIT: usize = 50;
+const DEFAULT_REMOTE_NAME: &str = "origin";
+const NON_FAST_FORWARD_REMEDIATION: &str = "Pull the latest remote commits, rebase or merge your local branch, then push again. Your local commits are preserved and can be retried after reconciliation.";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RepoInfo {
@@ -82,6 +88,55 @@ pub struct CommitLogEntry {
     pub author: String,
     pub timestamp: i64,
     pub changed_files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RepoPushStatus {
+    Pushed,
+    RejectedNonFastForward,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RepoPushResponse {
+    pub status: RepoPushStatus,
+    pub branch: String,
+    pub message: String,
+    pub remediation: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RepoPullStatus {
+    FastForwarded,
+    UpToDate,
+    ManualMergeRequired,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RepoPullResponse {
+    pub status: RepoPullStatus,
+    pub branch: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RepoBranch {
+    pub name: String,
+    pub is_current: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RepoBranchChangeResponse {
+    pub current_branch: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileDiffResponse {
+    pub file_path: String,
+    pub commit_hash: String,
+    pub previous_commit_hash: Option<String>,
+    pub patch: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,6 +246,87 @@ pub fn repo_init(path: &str) -> Result<RepoInfo, String> {
 pub fn repo_open(path: &str) -> Result<RepoInfo, String> {
     let repo = Repository::discover(path).map_err(stringify_error)?;
     repo_info(&repo)
+}
+
+pub fn repo_clone(remote_url: &str, destination_path: &str) -> Result<RepoInfo, String> {
+    Repository::clone(remote_url, Path::new(destination_path)).map_err(stringify_error)?;
+    repo_open(destination_path)
+}
+
+pub fn repo_branch_list(repo_path: &str) -> Result<Vec<RepoBranch>, String> {
+    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+    let active_branch = current_branch(&repo)?;
+    let mut branches = Vec::new();
+
+    let branch_iter = repo
+        .branches(Some(BranchType::Local))
+        .map_err(stringify_error)?;
+
+    for branch_result in branch_iter {
+        let (branch, _) = branch_result.map_err(stringify_error)?;
+        let Some(name) = branch.name().map_err(stringify_error)? else {
+            continue;
+        };
+
+        branches.push(RepoBranch {
+            name: String::from(name),
+            is_current: active_branch.as_deref() == Some(name),
+        });
+    }
+
+    branches.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(branches)
+}
+
+pub fn repo_branch_create(
+    repo_path: &str,
+    branch_name: &str,
+    switch_after_create: bool,
+) -> Result<RepoBranchChangeResponse, String> {
+    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+    let normalized_branch_name = normalized_branch_name(branch_name)?;
+
+    if repo
+        .find_branch(&normalized_branch_name, BranchType::Local)
+        .is_ok()
+    {
+        return Err(format!(
+            "Branch {normalized_branch_name} already exists in this repository."
+        ));
+    }
+
+    let head_commit = repo
+        .head()
+        .and_then(|head| head.peel_to_commit())
+        .map_err(|_| String::from("Cannot create a branch before the first commit exists."))?;
+
+    repo.branch(&normalized_branch_name, &head_commit, false)
+        .map_err(stringify_error)?;
+
+    if switch_after_create {
+        checkout_local_branch(&repo, &normalized_branch_name)?;
+    }
+
+    Ok(RepoBranchChangeResponse {
+        current_branch: active_branch_name(&repo)?,
+    })
+}
+
+pub fn repo_branch_switch(
+    repo_path: &str,
+    branch_name: &str,
+) -> Result<RepoBranchChangeResponse, String> {
+    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+    let normalized_branch_name = normalized_branch_name(branch_name)?;
+
+    repo.find_branch(&normalized_branch_name, BranchType::Local)
+        .map_err(|_| format!("Branch {normalized_branch_name} does not exist."))?;
+
+    checkout_local_branch(&repo, &normalized_branch_name)?;
+
+    Ok(RepoBranchChangeResponse {
+        current_branch: active_branch_name(&repo)?,
+    })
 }
 
 pub fn repo_files(repo_path: &str) -> Result<Vec<String>, String> {
@@ -332,6 +468,132 @@ pub fn repo_status(repo_path: &str) -> Result<RepoStatusResponse, String> {
     })
 }
 
+pub fn repo_pull(repo_path: &str) -> Result<RepoPullResponse, String> {
+    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+    let branch_name = active_branch_name(&repo)?;
+    let mut remote = origin_remote(&repo)?;
+
+    remote
+        .fetch(&[&branch_name], None, None)
+        .map_err(stringify_error)?;
+
+    let tracking_reference_name = format!("refs/remotes/{DEFAULT_REMOTE_NAME}/{branch_name}");
+    let fetch_head = repo.find_reference(&tracking_reference_name).map_err(|_| {
+        format!(
+            "No upstream tracking branch found for {branch_name}. Push this branch once before pulling."
+        )
+    })?;
+    let fetch_commit = repo
+        .reference_to_annotated_commit(&fetch_head)
+        .map_err(stringify_error)?;
+
+    let (analysis, _) = repo
+        .merge_analysis(&[&fetch_commit])
+        .map_err(stringify_error)?;
+
+    if analysis.is_up_to_date() {
+        return Ok(RepoPullResponse {
+            status: RepoPullStatus::UpToDate,
+            branch: branch_name,
+            message: String::from("Already up to date with origin."),
+        });
+    }
+
+    if analysis.is_fast_forward() {
+        let local_reference_name = format!("refs/heads/{branch_name}");
+        let mut local_reference = repo
+            .find_reference(&local_reference_name)
+            .map_err(stringify_error)?;
+        local_reference
+            .set_target(fetch_commit.id(), "Hyperdoc pull: fast-forward")
+            .map_err(stringify_error)?;
+        repo.set_head(&local_reference_name)
+            .map_err(stringify_error)?;
+        repo.checkout_head(Some(CheckoutBuilder::new().safe()))
+            .map_err(stringify_error)?;
+
+        return Ok(RepoPullResponse {
+            status: RepoPullStatus::FastForwarded,
+            branch: branch_name,
+            message: String::from("Pulled latest commits from origin."),
+        });
+    }
+
+    Ok(RepoPullResponse {
+        status: RepoPullStatus::ManualMergeRequired,
+        branch: branch_name,
+        message: String::from(
+            "Pull requires a merge commit. Reconcile manually in a local git client, then continue in Hyperdoc.",
+        ),
+    })
+}
+
+pub fn repo_push(repo_path: &str) -> Result<RepoPushResponse, String> {
+    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+    let branch_name = active_branch_name(&repo)?;
+    let mut remote = origin_remote(&repo)?;
+
+    let rejected_reason: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let callback_rejected_reason = Arc::clone(&rejected_reason);
+    let mut callbacks = git2::RemoteCallbacks::new();
+    callbacks.push_update_reference(move |reference, status| {
+        if let Some(reason) = status {
+            if let Ok(mut slot) = callback_rejected_reason.lock() {
+                *slot = Some(format!("{reference}: {reason}"));
+            }
+        }
+        Ok(())
+    });
+
+    let mut push_options = git2::PushOptions::new();
+    push_options.remote_callbacks(callbacks);
+
+    let local_reference_name = format!("refs/heads/{branch_name}");
+    let refspec = format!("{local_reference_name}:{local_reference_name}");
+
+    let push_result = remote.push(&[&refspec], Some(&mut push_options));
+    drop(push_options);
+
+    let rejected_reason = rejected_reason.lock().ok().and_then(|slot| slot.clone());
+
+    match push_result {
+        Ok(()) => {
+            if let Some(reason) = rejected_reason {
+                if is_non_fast_forward_message(&reason) {
+                    return Ok(RepoPushResponse {
+                        status: RepoPushStatus::RejectedNonFastForward,
+                        branch: branch_name,
+                        message: format!("Push rejected: {reason}"),
+                        remediation: Some(String::from(NON_FAST_FORWARD_REMEDIATION)),
+                    });
+                }
+
+                return Err(format!("Push rejected by remote: {reason}"));
+            }
+
+            Ok(RepoPushResponse {
+                status: RepoPushStatus::Pushed,
+                branch: branch_name,
+                message: String::from("Pushed local commits to origin."),
+                remediation: None,
+            })
+        }
+        Err(error) => {
+            let message = stringify_error(error);
+            if is_non_fast_forward_message(&message) {
+                return Ok(RepoPushResponse {
+                    status: RepoPushStatus::RejectedNonFastForward,
+                    branch: branch_name,
+                    message: format!("Push rejected: {message}"),
+                    remediation: Some(String::from(NON_FAST_FORWARD_REMEDIATION)),
+                });
+            }
+
+            Err(format!("Push failed: {message}"))
+        }
+    }
+}
+
 pub fn repo_commit(repo_path: &str, message: &str) -> Result<CommitResponse, String> {
     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
 
@@ -346,7 +608,7 @@ pub fn repo_commit(repo_path: &str, message: &str) -> Result<CommitResponse, Str
 
 pub fn repo_log(repo_path: &str, limit: Option<usize>) -> Result<Vec<CommitLogEntry>, String> {
     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
-    let max_entries = limit.unwrap_or(50);
+    let max_entries = normalized_log_limit(limit);
 
     if max_entries == 0 {
         return Ok(Vec::new());
@@ -371,6 +633,173 @@ pub fn repo_log(repo_path: &str, limit: Option<usize>) -> Result<Vec<CommitLogEn
     }
 
     Ok(commits)
+}
+
+pub fn repo_file_log(
+    repo_path: &str,
+    file_path: &str,
+    limit: Option<usize>,
+) -> Result<Vec<CommitLogEntry>, String> {
+    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+    let normalized_file_path = relative_display_path(file_path)?;
+    let max_entries = normalized_log_limit(limit);
+
+    if max_entries == 0 {
+        return Ok(Vec::new());
+    }
+
+    let mut walk = repo.revwalk().map_err(stringify_error)?;
+    walk.push_head().map_err(stringify_error)?;
+
+    let mut commits = Vec::new();
+    for oid_result in walk {
+        let oid = oid_result.map_err(stringify_error)?;
+        let commit = repo.find_commit(oid).map_err(stringify_error)?;
+        if !commit_touches_file(&repo, &commit, &normalized_file_path)? {
+            continue;
+        }
+
+        commits.push(CommitLogEntry {
+            hash: oid.to_string(),
+            message: String::from(commit.message().unwrap_or("")),
+            author: format_author(commit.author().name(), commit.author().email()),
+            timestamp: commit.time().seconds(),
+            changed_files: commit_changed_files(&repo, &commit)?,
+        });
+
+        if commits.len() >= max_entries {
+            break;
+        }
+    }
+
+    Ok(commits)
+}
+
+pub fn repo_file_diff(
+    repo_path: &str,
+    file_path: &str,
+    commit_hash: &str,
+) -> Result<FileDiffResponse, String> {
+    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+    let normalized_file_path = relative_display_path(file_path)?;
+    let commit_oid = git2::Oid::from_str(commit_hash)
+        .map_err(|_| format!("Invalid commit hash: {commit_hash}"))?;
+    let commit = repo.find_commit(commit_oid).map_err(stringify_error)?;
+    let commit_tree = commit.tree().map_err(stringify_error)?;
+
+    let previous_commit_hash = if commit.parent_count() > 0 {
+        Some(commit.parent_id(0).map_err(stringify_error)?.to_string())
+    } else {
+        None
+    };
+
+    let mut diff_options = DiffOptions::new();
+    diff_options.pathspec(&normalized_file_path);
+
+    let diff = if commit.parent_count() > 0 {
+        let parent = commit.parent(0).map_err(stringify_error)?;
+        let parent_tree = parent.tree().map_err(stringify_error)?;
+        repo.diff_tree_to_tree(
+            Some(&parent_tree),
+            Some(&commit_tree),
+            Some(&mut diff_options),
+        )
+        .map_err(stringify_error)?
+    } else {
+        repo.diff_tree_to_tree(None, Some(&commit_tree), Some(&mut diff_options))
+            .map_err(stringify_error)?
+    };
+
+    let mut patch = String::new();
+    diff.print(DiffFormat::Patch, |_delta, _hunk, line| {
+        patch.push_str(&String::from_utf8_lossy(line.content()));
+        true
+    })
+    .map_err(stringify_error)?;
+
+    if patch.trim().is_empty() {
+        patch = format!(
+            "No textual diff for {normalized_file_path} in commit {commit_hash}. The file may be unchanged or binary in this revision."
+        );
+    }
+
+    Ok(FileDiffResponse {
+        file_path: normalized_file_path,
+        commit_hash: String::from(commit_hash),
+        previous_commit_hash,
+        patch,
+    })
+}
+
+fn normalized_log_limit(limit: Option<usize>) -> usize {
+    limit.unwrap_or(DEFAULT_REPO_LOG_LIMIT)
+}
+
+fn commit_touches_file(
+    repo: &Repository,
+    commit: &Commit<'_>,
+    normalized_file_path: &str,
+) -> Result<bool, String> {
+    let commit_tree = commit.tree().map_err(stringify_error)?;
+    let mut diff_options = DiffOptions::new();
+    diff_options.pathspec(normalized_file_path);
+
+    let diff = if commit.parent_count() > 0 {
+        let parent = commit.parent(0).map_err(stringify_error)?;
+        let parent_tree = parent.tree().map_err(stringify_error)?;
+        repo.diff_tree_to_tree(
+            Some(&parent_tree),
+            Some(&commit_tree),
+            Some(&mut diff_options),
+        )
+        .map_err(stringify_error)?
+    } else {
+        repo.diff_tree_to_tree(None, Some(&commit_tree), Some(&mut diff_options))
+            .map_err(stringify_error)?
+    };
+
+    Ok(diff.deltas().len() > 0)
+}
+
+fn normalized_branch_name(branch_name: &str) -> Result<String, String> {
+    let trimmed = branch_name.trim();
+    if trimmed.is_empty() {
+        return Err(String::from("Branch name cannot be empty."));
+    }
+
+    Ok(String::from(trimmed))
+}
+
+fn checkout_local_branch(repo: &Repository, branch_name: &str) -> Result<(), String> {
+    let local_reference_name = format!("refs/heads/{branch_name}");
+    repo.set_head(&local_reference_name)
+        .map_err(stringify_error)?;
+    repo.checkout_head(Some(CheckoutBuilder::new().safe()))
+        .map_err(stringify_error)?;
+    Ok(())
+}
+
+fn active_branch_name(repo: &Repository) -> Result<String, String> {
+    current_branch(repo)?.ok_or_else(|| {
+        String::from("No active branch is checked out. Create or switch to a branch first.")
+    })
+}
+
+fn origin_remote(repo: &Repository) -> Result<git2::Remote<'_>, String> {
+    repo.find_remote(DEFAULT_REMOTE_NAME).map_err(|_| {
+        String::from(
+            "Repository has no 'origin' remote configured. Clone the repository or add an origin remote before syncing.",
+        )
+    })
+}
+
+fn is_non_fast_forward_message(message: &str) -> bool {
+    let normalized = message.to_ascii_lowercase();
+    normalized.contains("non-fast-forward")
+        || normalized.contains("non fast forward")
+        || normalized.contains("fetch first")
+        || normalized.contains("failed to push some refs")
+        || normalized.contains("contains commits that are not present locally")
 }
 
 fn run_auto_commit(repo_path: &str, file_path: &str, template: &str) -> Result<(), String> {
@@ -623,7 +1052,10 @@ fn collect_markdown_files(
 
         let path = entry.path();
         let file_type = entry.file_type().map_err(|error| {
-            format!("Failed to inspect file type for {}: {error}", path.display())
+            format!(
+                "Failed to inspect file type for {}: {error}",
+                path.display()
+            )
         })?;
 
         if file_type.is_dir() {
