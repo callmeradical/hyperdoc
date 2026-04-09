@@ -13,6 +13,11 @@ import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor } from '@tiptap/react';
 import {
+  findEmojiAutocompleteMatch,
+  searchEmojiShortcodes,
+  type EmojiDefinition
+} from '@hyperdoc/plugin-emoji';
+import {
   detectEditorPlatform,
   dispatchEditorShortcut,
   executeEditorCommand,
@@ -26,10 +31,29 @@ import { editorStateToMarkdown, markdownToEditorState } from './markdown';
 
 export type MarkdownEditorMode = 'visual' | 'source' | 'typewriter' | 'focus';
 
+export type MarkdownImageInsertionSource = 'paste' | 'drop';
+
+export interface MarkdownImageFileInsertRequest {
+  file: File;
+  source: MarkdownImageInsertionSource;
+}
+
+export type MarkdownImageFileInsertResult =
+  | {
+      status: 'inserted';
+      markdownPath: string;
+      altText?: string;
+    }
+  | {
+      status: 'rejected';
+      message: string;
+    };
+
 export interface MarkdownEditorProps {
   markdown: string;
   onSave(markdown: string): void;
   onChange?(markdown: string): void;
+  onImageFileInsert?(request: MarkdownImageFileInsertRequest): Promise<MarkdownImageFileInsertResult>;
   saveLabel?: string;
   mode?: MarkdownEditorMode;
 }
@@ -39,6 +63,18 @@ const SAFE_DEFAULT_EDITOR_MODE: MarkdownEditorMode = 'visual';
 interface TextSelectionRange {
   start: number;
   end: number;
+}
+
+interface EditorRange {
+  from: number;
+  to: number;
+}
+
+interface EmojiAutocompleteState {
+  query: string;
+  range: EditorRange;
+  suggestions: EmojiDefinition[];
+  activeIndex: number;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -143,10 +179,58 @@ function centerActiveBlock(editor: Editor): void {
   scrollContainer.scrollTop += centerDelta;
 }
 
+function deriveImageAltText(fileName: string): string {
+  const normalizedFileName = fileName.replace(/\\/g, '/').split('/').pop() ?? '';
+  const extensionSeparator = normalizedFileName.lastIndexOf('.');
+  const baseName =
+    extensionSeparator > 0 ? normalizedFileName.slice(0, extensionSeparator) : normalizedFileName;
+
+  return baseName.trim() || 'image';
+}
+
+function collectClipboardFiles(event: ClipboardEvent): File[] {
+  const collectedFiles: File[] = [];
+  const seenFileKeys = new Set<string>();
+
+  const appendFile = (file: File | null) => {
+    if (!file) {
+      return;
+    }
+
+    const fileKey = `${file.name}:${file.size}:${file.type}`;
+    if (seenFileKeys.has(fileKey)) {
+      return;
+    }
+
+    seenFileKeys.add(fileKey);
+    collectedFiles.push(file);
+  };
+
+  const clipboardData = event.clipboardData;
+  if (!clipboardData) {
+    return collectedFiles;
+  }
+
+  for (const file of Array.from(clipboardData.files)) {
+    appendFile(file);
+  }
+
+  for (const item of Array.from(clipboardData.items)) {
+    if (item.kind !== 'file') {
+      continue;
+    }
+
+    appendFile(item.getAsFile());
+  }
+
+  return collectedFiles;
+}
+
 export function MarkdownEditor({
   markdown,
   onSave,
   onChange,
+  onImageFileInsert,
   saveLabel = 'Save',
   mode = SAFE_DEFAULT_EDITOR_MODE
 }: MarkdownEditorProps) {
@@ -154,19 +238,27 @@ export function MarkdownEditor({
   const lastSyncedMarkdownRef = useRef(markdown);
   const modeRef = useRef<MarkdownEditorMode>(mode);
   const onChangeRef = useRef<typeof onChange>(onChange);
+  const onImageFileInsertRef = useRef<typeof onImageFileInsert>(onImageFileInsert);
   const previousModeRef = useRef<MarkdownEditorMode>(mode);
   const sourceSelectionRef = useRef<TextSelectionRange>({ start: 0, end: 0 });
   const sourceSelectionNeedsRestoreRef = useRef(false);
   const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const sourceMarkdownRef = useRef(markdown);
+  const editorRef = useRef<Editor | null>(null);
+  const emojiAutocompleteRef = useRef<EmojiAutocompleteState | null>(null);
 
   const [warningMessage, setWarningMessage] = useState<string | null>(null);
   const [sourceMarkdown, setSourceMarkdown] = useState(markdown);
+  const [emojiAutocomplete, setEmojiAutocomplete] = useState<EmojiAutocompleteState | null>(null);
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+  const [emojiPickerQuery, setEmojiPickerQuery] = useState('');
   const [, forceToolbarRefresh] = useReducer((value: number) => value + 1, 0);
   const platform = useMemo(() => detectEditorPlatform(), []);
 
   modeRef.current = mode;
   onChangeRef.current = onChange;
+  onImageFileInsertRef.current = onImageFileInsert;
+  emojiAutocompleteRef.current = emojiAutocomplete;
 
   if (currentMarkdownRef.current === null) {
     currentMarkdownRef.current = markdownToEditorState(markdown);
@@ -186,34 +278,188 @@ export function MarkdownEditor({
     }
   }, []);
 
+  const syncEmojiAutocomplete = useCallback((editorInstance: Editor) => {
+    const selection = editorInstance.state.selection;
+    if (!selection.empty) {
+      setEmojiAutocomplete(null);
+      return;
+    }
+
+    const { $from } = selection;
+    if (!$from.parent.isTextblock) {
+      setEmojiAutocomplete(null);
+      return;
+    }
+
+    const textBeforeCursor = $from.parent.textBetween(0, $from.parentOffset, undefined, '');
+    const autocompleteMatch = findEmojiAutocompleteMatch(textBeforeCursor);
+
+    if (!autocompleteMatch) {
+      setEmojiAutocomplete(null);
+      return;
+    }
+
+    const suggestions = searchEmojiShortcodes(autocompleteMatch.query);
+    if (suggestions.length === 0) {
+      setEmojiAutocomplete(null);
+      return;
+    }
+
+    const from = selection.from - (textBeforeCursor.length - autocompleteMatch.startOffset);
+    const to = selection.from;
+
+    setEmojiAutocomplete((currentState) => ({
+      query: autocompleteMatch.query,
+      range: {
+        from,
+        to
+      },
+      suggestions,
+      activeIndex:
+        currentState &&
+        currentState.query === autocompleteMatch.query &&
+        currentState.range.from === from &&
+        currentState.range.to === to
+          ? Math.min(currentState.activeIndex, suggestions.length - 1)
+          : 0
+    }));
+  }, []);
+
+  const insertEmojiFromAutocomplete = useCallback(
+    (targetIndex?: number) => {
+      const editorInstance = editorRef.current;
+      if (!editorInstance) {
+        return false;
+      }
+
+      const autocompleteState = emojiAutocompleteRef.current;
+      if (!autocompleteState) {
+        return false;
+      }
+
+      const resolvedIndex = targetIndex ?? autocompleteState.activeIndex;
+      const selectedSuggestion = autocompleteState.suggestions[resolvedIndex];
+      if (!selectedSuggestion) {
+        return false;
+      }
+
+      const inserted = editorInstance
+        .chain()
+        .focus()
+        .insertContentAt(autocompleteState.range, `${selectedSuggestion.emoji} `)
+        .run();
+
+      if (!inserted) {
+        return false;
+      }
+
+      setEmojiAutocomplete(null);
+      return true;
+    },
+    []
+  );
+
+  const processImageFileInsertion = useCallback(
+    async (files: File[], source: MarkdownImageInsertionSource, dropPosition?: number) => {
+      const editorInstance = editorRef.current;
+      if (!editorInstance || files.length === 0) {
+        return;
+      }
+
+      const file = files[0];
+      const imageInsertionHandler = onImageFileInsertRef.current;
+      if (!imageInsertionHandler) {
+        return;
+      }
+
+      const result = await imageInsertionHandler({
+        file,
+        source
+      });
+
+      if (result.status === 'rejected') {
+        setWarningMessage(result.message);
+        return;
+      }
+
+      const chain = editorInstance.chain().focus();
+      if (typeof dropPosition === 'number') {
+        chain.setTextSelection(dropPosition);
+      }
+
+      chain
+        .setImage({
+          src: result.markdownPath,
+          alt: result.altText ?? deriveImageAltText(file.name)
+        })
+        .run();
+
+      setWarningMessage(null);
+      setEmojiAutocomplete(null);
+    },
+    []
+  );
+
+  const pickerSuggestions = useMemo(() => searchEmojiShortcodes(emojiPickerQuery, 24), [emojiPickerQuery]);
+
   const editor = useEditor({
     extensions: coreMarkdownExtensions,
     content: currentMarkdownRef.current.content,
     onSelectionUpdate: ({ editor: editorInstance }) => {
       forceToolbarRefresh();
       refreshModeDecorations(editorInstance);
+      syncEmojiAutocomplete(editorInstance);
     },
     onTransaction: ({ editor: editorInstance }) => {
       forceToolbarRefresh();
       refreshModeDecorations(editorInstance);
+      syncEmojiAutocomplete(editorInstance);
     },
     onUpdate: ({ editor: editorInstance }) => {
       const nextMarkdown = editorStateToMarkdown(editorInstance.getJSON());
       if (nextMarkdown === lastSyncedMarkdownRef.current) {
+        syncEmojiAutocomplete(editorInstance);
         return;
       }
 
       lastSyncedMarkdownRef.current = nextMarkdown;
       sourceMarkdownRef.current = nextMarkdown;
       onChangeRef.current?.(nextMarkdown);
+      syncEmojiAutocomplete(editorInstance);
     },
     editorProps: {
+      handlePaste: (_view, event) => {
+        const files = collectClipboardFiles(event);
+        if (files.length === 0 || !onImageFileInsertRef.current) {
+          return false;
+        }
+
+        event.preventDefault();
+        void processImageFileInsertion(files, 'paste');
+        return true;
+      },
+      handleDrop: (view, event) => {
+        const files = Array.from(event.dataTransfer?.files ?? []);
+        if (files.length === 0 || !onImageFileInsertRef.current) {
+          return false;
+        }
+
+        event.preventDefault();
+        const dropPosition = view.posAtCoords({
+          left: event.clientX,
+          top: event.clientY
+        })?.pos;
+
+        void processImageFileInsertion(files, 'drop', dropPosition);
+        return true;
+      },
       attributes: {
         class: 'hyperdoc-editor-content',
         'aria-label': 'Markdown editor'
       }
     }
   });
+  editorRef.current = editor;
 
   useEffect(() => {
     if (!editor) {
@@ -232,7 +478,16 @@ export function MarkdownEditor({
 
     editor.commands.setContent(nextState.content, false);
     refreshModeDecorations(editor);
-  }, [editor, markdown, refreshModeDecorations]);
+    syncEmojiAutocomplete(editor);
+  }, [editor, markdown, refreshModeDecorations, syncEmojiAutocomplete]);
+
+  useEffect(() => {
+    if (!editor) {
+      return;
+    }
+
+    syncEmojiAutocomplete(editor);
+  }, [editor, syncEmojiAutocomplete]);
 
   useEffect(() => {
     if (!editor) {
@@ -287,16 +542,18 @@ export function MarkdownEditor({
     }
 
     refreshModeDecorations(editor);
+    syncEmojiAutocomplete(editor);
     const frameId = requestAnimationFrame(() => {
       if (!editor.isDestroyed) {
         refreshModeDecorations(editor);
+        syncEmojiAutocomplete(editor);
       }
     });
     previousModeRef.current = mode;
     return () => {
       cancelAnimationFrame(frameId);
     };
-  }, [editor, mode, refreshModeDecorations]);
+  }, [editor, mode, refreshModeDecorations, syncEmojiAutocomplete]);
 
   useEffect(() => {
     if (mode !== 'source' || !sourceSelectionNeedsRestoreRef.current) {
@@ -350,6 +607,57 @@ export function MarkdownEditor({
     }
 
     const handleKeydown = (event: KeyboardEvent) => {
+      const autocompleteState = emojiAutocompleteRef.current;
+      if (autocompleteState) {
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          setEmojiAutocomplete((currentState) => {
+            if (!currentState) {
+              return currentState;
+            }
+
+            return {
+              ...currentState,
+              activeIndex: (currentState.activeIndex + 1) % currentState.suggestions.length
+            };
+          });
+          return;
+        }
+
+        if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          setEmojiAutocomplete((currentState) => {
+            if (!currentState) {
+              return currentState;
+            }
+
+            const nextIndex =
+              (currentState.activeIndex - 1 + currentState.suggestions.length) %
+              currentState.suggestions.length;
+
+            return {
+              ...currentState,
+              activeIndex: nextIndex
+            };
+          });
+          return;
+        }
+
+        if (event.key === 'Enter' || event.key === 'Tab') {
+          const inserted = insertEmojiFromAutocomplete();
+          if (inserted) {
+            event.preventDefault();
+            return;
+          }
+        }
+
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          setEmojiAutocomplete(null);
+          return;
+        }
+      }
+
       dispatchEditorShortcut(event, {
         platform,
         executeCommand,
@@ -363,7 +671,7 @@ export function MarkdownEditor({
     return () => {
       editorElement.removeEventListener('keydown', handleKeydown);
     };
-  }, [editor, executeCommand, platform]);
+  }, [editor, executeCommand, insertEmojiFromAutocomplete, platform]);
 
   useEffect(() => {
     if (!warningMessage) {
@@ -379,11 +687,45 @@ export function MarkdownEditor({
     };
   }, [warningMessage]);
 
+  useEffect(() => {
+    if (mode !== 'source') {
+      return;
+    }
+
+    setEmojiAutocomplete(null);
+    setEmojiPickerOpen(false);
+  }, [mode]);
+
   const handleToolbarCommand = useCallback(
     (commandId: EditorCommandId) => {
       executeCommand(commandId);
     },
     [executeCommand]
+  );
+
+  const handleToggleEmojiPicker = useCallback(() => {
+    setEmojiPickerOpen((currentOpenState) => {
+      const nextOpenState = !currentOpenState;
+      if (!nextOpenState) {
+        setEmojiPickerQuery('');
+      }
+      return nextOpenState;
+    });
+  }, []);
+
+  const handleInsertEmojiFromPicker = useCallback(
+    (suggestion: EmojiDefinition) => {
+      if (!editor) {
+        return;
+      }
+
+      editor.chain().focus().insertContent(`${suggestion.emoji} `).run();
+      setEmojiPickerOpen(false);
+      setEmojiPickerQuery('');
+      setWarningMessage(null);
+      syncEmojiAutocomplete(editor);
+    },
+    [editor, syncEmojiAutocomplete]
   );
 
   const handleSourceChange = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => {
@@ -469,7 +811,80 @@ export function MarkdownEditor({
             </button>
           );
         })}
+        <button
+          type="button"
+          className={emojiPickerOpen ? 'hyperdoc-editor-tool hyperdoc-editor-tool-active' : 'hyperdoc-editor-tool'}
+          onClick={handleToggleEmojiPicker}
+          aria-pressed={emojiPickerOpen}
+          title="Emoji picker"
+        >
+          Emoji
+        </button>
       </nav>
+
+      {emojiPickerOpen ? (
+        <section className="hyperdoc-emoji-picker" aria-label="Emoji picker">
+          <label className="hyperdoc-emoji-picker-search" htmlFor="hyperdoc-emoji-picker-search">
+            Search emoji
+          </label>
+          <input
+            id="hyperdoc-emoji-picker-search"
+            type="text"
+            value={emojiPickerQuery}
+            onChange={(event) => setEmojiPickerQuery(event.target.value)}
+            placeholder="Type shortcode (for example rocket)"
+          />
+          <div className="hyperdoc-emoji-picker-list" role="listbox" aria-label="Emoji picker results">
+            {pickerSuggestions.length > 0 ? (
+              pickerSuggestions.map((suggestion) => (
+                <button
+                  key={suggestion.shortcode}
+                  type="button"
+                  className="hyperdoc-emoji-picker-item"
+                  onClick={() => handleInsertEmojiFromPicker(suggestion)}
+                >
+                  <span className="hyperdoc-emoji-picker-glyph" aria-hidden="true">
+                    {suggestion.emoji}
+                  </span>
+                  <span className="hyperdoc-emoji-picker-shortcode">:{suggestion.shortcode}:</span>
+                </button>
+              ))
+            ) : (
+              <p className="panel-state">No emoji matches for this query.</p>
+            )}
+          </div>
+        </section>
+      ) : null}
+
+      {emojiAutocomplete ? (
+        <section className="hyperdoc-emoji-autocomplete" role="listbox" aria-label="Emoji autocomplete suggestions">
+          {emojiAutocomplete.suggestions.map((suggestion, index) => {
+            const active = index === emojiAutocomplete.activeIndex;
+            const className = active
+              ? 'hyperdoc-emoji-autocomplete-item hyperdoc-emoji-autocomplete-item-active'
+              : 'hyperdoc-emoji-autocomplete-item';
+
+            return (
+              <button
+                key={suggestion.shortcode}
+                type="button"
+                role="option"
+                aria-selected={active}
+                className={className}
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  insertEmojiFromAutocomplete(index);
+                }}
+              >
+                <span className="hyperdoc-emoji-picker-glyph" aria-hidden="true">
+                  {suggestion.emoji}
+                </span>
+                <span className="hyperdoc-emoji-picker-shortcode">:{suggestion.shortcode}:</span>
+              </button>
+            );
+          })}
+        </section>
+      ) : null}
 
       {warningMessage ? (
         <p className="panel-state hyperdoc-editor-warning" role="status">

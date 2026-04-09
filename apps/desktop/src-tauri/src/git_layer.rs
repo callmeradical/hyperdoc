@@ -254,6 +254,40 @@ pub fn file_write(
     })
 }
 
+pub fn file_write_bytes(
+    repo_path: &str,
+    file_path: &str,
+    bytes: &[u8],
+    auto_commit: Option<AutoCommitConfig>,
+    auto_commit_manager: &AutoCommitManager,
+) -> Result<FileWriteResponse, String> {
+    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+    let repo_root = repo_root(&repo)?;
+    let target_path = resolve_repo_file_path(&repo_root, file_path)?;
+
+    if let Some(parent) = target_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Failed to create directory {}: {error}", parent.display()))?;
+    }
+
+    fs::write(&target_path, bytes)
+        .map_err(|error| format!("Failed to write file {}: {error}", target_path.display()))?;
+
+    let auto_commit_outcome = auto_commit_manager.schedule(
+        repo_root
+            .to_str()
+            .ok_or_else(|| String::from("Repository path contains invalid UTF-8"))?,
+        file_path,
+        auto_commit.unwrap_or_default(),
+    )?;
+
+    Ok(FileWriteResponse {
+        path: relative_display_path(file_path)?,
+        bytes_written: bytes.len(),
+        auto_commit: auto_commit_outcome,
+    })
+}
+
 pub fn repo_status(repo_path: &str) -> Result<RepoStatusResponse, String> {
     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
 

@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest';
+import { planImageAsset, SUPPORTED_IMAGE_TYPES_DESCRIPTION } from './mediaAssets';
+
+describe('media asset planning', () => {
+  it('creates deterministic repository and markdown asset paths for supported images', () => {
+    const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+
+    const firstPlan = planImageAsset({
+      documentPath: 'docs/spec.md',
+      fileName: 'diagram.png',
+      mimeType: 'image/png',
+      bytes
+    });
+
+    const secondPlan = planImageAsset({
+      documentPath: 'docs/spec.md',
+      fileName: 'diagram.png',
+      mimeType: 'image/png',
+      bytes
+    });
+
+    expect(firstPlan.status).toBe('accepted');
+    expect(secondPlan.status).toBe('accepted');
+
+    if (firstPlan.status !== 'accepted' || secondPlan.status !== 'accepted') {
+      throw new Error('Expected accepted plans.');
+    }
+
+    expect(firstPlan.repoAssetPath).toEqual(secondPlan.repoAssetPath);
+    expect(firstPlan.repoAssetPath).toMatch(/^docs\/\.hyperdoc-assets\/spec\/diagram-[a-f0-9]{8}\.png$/);
+    expect(firstPlan.markdownPath).toMatch(/^\.hyperdoc-assets\/spec\/diagram-[a-f0-9]{8}\.png$/);
+    expect(firstPlan.altText).toBe('diagram');
+  });
+
+  it('resolves extension from mime type when clipboard filename has no extension', () => {
+    const plan = planImageAsset({
+      documentPath: 'README.md',
+      fileName: 'clipboard-item',
+      mimeType: 'image/webp',
+      bytes: new Uint8Array([1, 2, 3, 4])
+    });
+
+    expect(plan.status).toBe('accepted');
+    if (plan.status !== 'accepted') {
+      throw new Error('Expected accepted plan.');
+    }
+
+    expect(plan.repoAssetPath).toMatch(/^\.hyperdoc-assets\/readme\/clipboard-item-[a-f0-9]{8}\.webp$/);
+    expect(plan.markdownPath).toMatch(/^\.hyperdoc-assets\/readme\/clipboard-item-[a-f0-9]{8}\.webp$/);
+  });
+
+  it('rejects unsupported binaries with a clear validation message', () => {
+    const plan = planImageAsset({
+      documentPath: 'docs/spec.md',
+      fileName: 'setup.exe',
+      mimeType: 'application/x-msdownload',
+      bytes: new Uint8Array([77, 90, 144])
+    });
+
+    expect(plan.status).toBe('rejected');
+    if (plan.status !== 'rejected') {
+      throw new Error('Expected rejected plan.');
+    }
+
+    expect(plan.message).toContain('setup.exe');
+    expect(plan.message).toContain(SUPPORTED_IMAGE_TYPES_DESCRIPTION);
+  });
+});

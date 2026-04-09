@@ -384,6 +384,85 @@ p {
   color: var(--ink-900);
 }
 
+.hyperdoc-emoji-picker {
+  display: grid;
+  gap: 0.5rem;
+  border: 1px solid var(--line-200);
+  border-radius: 0.7rem;
+  background: var(--surface-panel-strong);
+  padding: 0.65rem;
+}
+
+.hyperdoc-emoji-picker-search {
+  color: var(--ink-700);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.hyperdoc-emoji-picker-list {
+  display: grid;
+  gap: 0.4rem;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  max-height: 210px;
+  overflow: auto;
+}
+
+.hyperdoc-emoji-picker-item {
+  border: 1px solid var(--line-200);
+  border-radius: 0.55rem;
+  background: #ffffff;
+  color: var(--ink-700);
+  display: inline-flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+  padding: 0.38rem 0.58rem;
+}
+
+.hyperdoc-emoji-picker-item:hover:enabled {
+  background: var(--surface-panel-muted);
+}
+
+.hyperdoc-emoji-picker-glyph {
+  font-size: 1.05rem;
+}
+
+.hyperdoc-emoji-picker-shortcode {
+  font-size: 0.84rem;
+  font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
+}
+
+.hyperdoc-emoji-autocomplete {
+  border: 1px solid var(--line-200);
+  border-radius: 0.65rem;
+  background: #ffffff;
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.45rem;
+}
+
+.hyperdoc-emoji-autocomplete-item {
+  border: 1px solid transparent;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--ink-700);
+  display: inline-flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.28rem 0.42rem;
+}
+
+.hyperdoc-emoji-autocomplete-item:hover:enabled {
+  background: var(--surface-panel-muted);
+}
+
+.hyperdoc-emoji-autocomplete-item-active {
+  border-color: var(--tab-active-border);
+  background: var(--tab-active-bg);
+}
+
 .hyperdoc-editor-warning {
   margin: 0;
   border-style: solid;

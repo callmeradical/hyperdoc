@@ -1,9 +1,10 @@
 import type { AnyExtension } from '@tiptap/core';
 import { createCodeBlockPlugin } from '@hyperdoc/plugin-code-block';
+import { createEmojiPlugin } from '@hyperdoc/plugin-emoji';
 import { createMathPlugin } from '@hyperdoc/plugin-math';
 import { createPluginHost } from '@hyperdoc/plugin-host';
 
-const firstPartyPluginDefinitions = [createMathPlugin(), createCodeBlockPlugin()];
+const firstPartyPluginDefinitions = [createMathPlugin(), createCodeBlockPlugin(), createEmojiPlugin()];
 
 function createFirstPartyPluginHost() {
   const host = createPluginHost();

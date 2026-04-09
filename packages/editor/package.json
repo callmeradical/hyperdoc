@@ -5,6 +5,7 @@
   "type": "module",
   "dependencies": {
     "@hyperdoc/plugin-code-block": "file:../plugin-code-block",
+    "@hyperdoc/plugin-emoji": "file:../plugin-emoji",
     "@hyperdoc/plugin-host": "file:../plugin-host",
     "@hyperdoc/plugin-math": "file:../plugin-math",
     "@tiptap/core": "^2.26.3",

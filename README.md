@@ -35,7 +35,8 @@ npm install shiki
 Asset wiring:
 
 - Import KaTeX styles once in the app entrypoint: `import 'katex/dist/katex.min.css';`.
-- `plugin-math` and `plugin-code-block` are registered through `@hyperdoc/plugin-host` from `@hyperdoc/editor`.
+- `plugin-math`, `plugin-code-block`, and `plugin-emoji` are registered through `@hyperdoc/plugin-host` from `@hyperdoc/editor`.
+- Emoji picker/autocomplete and image paste/drag-drop flows use browser-native APIs (`File`, `ClipboardEvent`, and drag/drop data transfer), so no additional package installation commands are required for these US-010 utilities.
 
 ## Core quality gates
 

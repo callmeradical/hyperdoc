@@ -57,6 +57,12 @@ export interface GitClient {
     contents: string,
     autoCommit?: AutoCommitConfig
   ): Promise<FileWriteResponse>;
+  fileWriteBinary(
+    repoPath: string,
+    filePath: string,
+    bytes: Uint8Array,
+    autoCommit?: AutoCommitConfig
+  ): Promise<FileWriteResponse>;
   repoStatus(repoPath: string): Promise<RepoStatusResponse>;
 }
 
@@ -197,6 +203,26 @@ function createTauriClient(): GitClient {
         repoPath,
         filePath: normalizeRelativePath(filePath),
         contents,
+        autoCommit: autoCommit
+          ? {
+              enabled: autoCommit.enabled,
+              debounce_ms: autoCommit.debounceMs,
+              message_template: autoCommit.messageTemplate
+            }
+          : undefined
+      });
+
+      return {
+        path: response.path,
+        bytesWritten: response.bytes_written
+      };
+    },
+
+    async fileWriteBinary(repoPath, filePath, bytes, autoCommit) {
+      const response = await invokeCommand<RawFileWriteResponse>('file_write_binary', {
+        repoPath,
+        filePath: normalizeRelativePath(filePath),
+        bytes: Array.from(bytes),
         autoCommit: autoCommit
           ? {
               enabled: autoCommit.enabled,
@@ -357,7 +383,9 @@ function createMockClient(): GitClient {
 
     async repoFiles(repoPath) {
       const repo = requireRepo(repoPath);
-      return Object.keys(repo.files).sort();
+      return Object.keys(repo.files)
+        .filter((path) => path.toLowerCase().endsWith('.md'))
+        .sort();
     },
 
     async fileRead(repoPath, filePath) {
@@ -392,6 +420,27 @@ function createMockClient(): GitClient {
       return {
         path: normalized,
         bytesWritten: contents.length
+      };
+    },
+
+    async fileWriteBinary(repoPath, filePath, bytes) {
+      const repo = requireRepo(repoPath);
+      const normalized = normalizeRelativePath(filePath);
+      const dirtySet = new Set(repo.dirtyFiles);
+      dirtySet.add(normalized);
+
+      updateRepo(repoPath, {
+        ...repo,
+        files: {
+          ...repo.files,
+          [normalized]: `__hyperdoc_binary__${bytes.length}`
+        },
+        dirtyFiles: [...dirtySet]
+      });
+
+      return {
+        path: normalized,
+        bytesWritten: bytes.length
       };
     },
 

@@ -1,7 +1,7 @@
 use git2::Repository;
 use hyperdoc_desktop_lib::git_layer::{
-    file_write, repo_commit, repo_files, repo_init, repo_log, repo_open, repo_status,
-    AutoCommitConfig, AutoCommitManager, AutoCommitOutcome,
+    file_write, file_write_bytes, repo_commit, repo_files, repo_init, repo_log, repo_open,
+    repo_status, AutoCommitConfig, AutoCommitManager, AutoCommitOutcome,
 };
 use std::fs;
 use std::path::Path;
@@ -169,6 +169,35 @@ fn repo_files_lists_markdown_files_from_nested_directories() {
 
     let files = repo_files(&repo_path).expect("list repository files");
     assert_eq!(files, vec![String::from("README.md"), String::from("docs/spec.md")]);
+}
+
+#[test]
+fn binary_file_write_persists_raw_bytes_and_tracks_status() {
+    let (temp_dir, repo_path, manager) = init_repo();
+
+    let bytes = vec![0_u8, 159, 146, 150, 255, 1, 2, 3];
+    let write_response = file_write_bytes(
+        &repo_path,
+        "assets/diagram.png",
+        &bytes,
+        Some(disabled_auto_commit()),
+        &manager,
+    )
+    .expect("write binary file");
+
+    assert_eq!(write_response.path, "assets/diagram.png");
+    assert_eq!(write_response.bytes_written, bytes.len());
+    assert_eq!(write_response.auto_commit, AutoCommitOutcome::Disabled);
+
+    let written_bytes =
+        fs::read(temp_dir.path().join("assets/diagram.png")).expect("read persisted binary file");
+    assert_eq!(written_bytes, bytes);
+
+    let status = repo_status(&repo_path).expect("status after binary write");
+    assert!(status
+        .entries
+        .iter()
+        .any(|entry| entry.path == "assets/diagram.png"));
 }
 
 #[test]

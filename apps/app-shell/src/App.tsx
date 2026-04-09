@@ -1,4 +1,8 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import type {
+  MarkdownImageFileInsertRequest,
+  MarkdownImageFileInsertResult
+} from '@hyperdoc/editor';
 import {
   applyTheme,
   getDefaultThemeKey,
@@ -16,6 +20,7 @@ import {
   resolveEditorModePreference
 } from './editorModes';
 import { gitClient, isNonGitError, RepoInfo, RepoStatusResponse } from './gitClient';
+import { planImageAsset } from './mediaAssets';
 
 type Route =
   | {
@@ -938,6 +943,59 @@ export function App() {
     [activeFilePath]
   );
 
+  const handleImageFileInsert = useCallback(
+    async (
+      request: MarkdownImageFileInsertRequest
+    ): Promise<MarkdownImageFileInsertResult> => {
+      if (!activeRepo || !activeFilePath) {
+        return {
+          status: 'rejected',
+          message: 'Select an active file before inserting an image.'
+        };
+      }
+
+      try {
+        const bytes = new Uint8Array(await request.file.arrayBuffer());
+        const assetPlan = planImageAsset({
+          documentPath: activeFilePath,
+          fileName: request.file.name,
+          mimeType: request.file.type,
+          bytes
+        });
+
+        if (assetPlan.status === 'rejected') {
+          return assetPlan;
+        }
+
+        await gitClient.fileWriteBinary(
+          activeRepo.rootPath,
+          assetPlan.repoAssetPath,
+          bytes,
+          DEFAULT_AUTO_COMMIT_CONFIG
+        );
+
+        setLastAction(`Inserted image ${assetPlan.markdownPath} via ${request.source}`);
+
+        await Promise.all([
+          refreshRepoStatus(activeRepo.rootPath),
+          refreshRepoFiles(activeRepo.rootPath)
+        ]);
+
+        return {
+          status: 'inserted',
+          markdownPath: assetPlan.markdownPath,
+          altText: assetPlan.altText
+        };
+      } catch (error) {
+        return {
+          status: 'rejected',
+          message: `Unable to insert image: ${summarizeError(error)}`
+        };
+      }
+    },
+    [activeFilePath, activeRepo, refreshRepoFiles, refreshRepoStatus]
+  );
+
   const handleSave = useCallback(
     async (markdown: string) => {
       if (!activeRepo || !activeFilePath) {
@@ -1305,6 +1363,7 @@ export function App() {
             errorMessage={activeTab?.errorMessage ?? null}
             onMarkdownChange={handleEditorMarkdownChange}
             onSave={handleSave}
+            onImageFileInsert={handleImageFileInsert}
           />
         </section>
       </div>

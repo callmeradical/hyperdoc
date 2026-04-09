@@ -342,7 +342,7 @@
     {
       "id": "US-009",
       "title": "Ship math and code block plugins",
-      "status": "in_progress",
+      "status": "done",
       "dependsOn": [
         "US-008"
       ],
@@ -355,13 +355,13 @@
         "Negative case: invalid LaTeX or unknown code language shows non-destructive inline error state while preserving source text."
       ],
       "startedAt": "2026-04-09T19:58:33.683869+00:00",
-      "completedAt": null,
-      "updatedAt": "2026-04-09T19:58:33.684047+00:00"
+      "completedAt": "2026-04-09T20:39:43.968345+00:00",
+      "updatedAt": "2026-04-09T20:39:43.968174+00:00"
     },
     {
       "id": "US-010",
       "title": "Ship emoji plugin and image paste/drag-drop flows",
-      "status": "open",
+      "status": "in_progress",
       "dependsOn": [
         "US-008",
         "US-004"
@@ -373,7 +373,10 @@
         "Include dependency installation notes for any new packages required by picker or image handling utilities.",
         "Example case: user drags `diagram.png` into editor and resulting markdown references saved asset path while image renders inline.",
         "Negative case: dropping unsupported binary type (for example `.exe`) is blocked with clear validation message and no file write."
-      ]
+      ],
+      "startedAt": "2026-04-09T20:39:46.035293+00:00",
+      "completedAt": null,
+      "updatedAt": "2026-04-09T20:39:46.035499+00:00"
     },
     {
       "id": "US-011",
