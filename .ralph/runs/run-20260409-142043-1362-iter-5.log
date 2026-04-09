@@ -13229,3 +13229,390 @@ index 28b95cf1c66527caf9d4dd66650edf3b0772896e..e4b041b6c5904dbf703e603cb1774ee0
      const event = createShortcutEvent({
        key: 'F4',
 
+exec
+/bin/zsh -lc 'git add .ralph/runs/run-20260409-142043-1362-iter-5.log && git commit -m "chore(ralph): sync iter-5 run log"' in /Users/lars/hyperdoc
+ succeeded in 0ms:
+[main 016ef1d] chore(ralph): sync iter-5 run log
+ 1 file changed, 283 insertions(+)
+
+diff --git a/apps/app-shell/src/styles.css b/apps/app-shell/src/styles.css
+index 3ab4623ede8a5b3aca6e57a1ff66d2000b695a92..afb9d0ed35aeaf923c0ca2298fda3d33016a06a3
+--- a/apps/app-shell/src/styles.css
++++ b/apps/app-shell/src/styles.css
+@@ -299,6 +299,46 @@
+   font-weight: 650;
+ }
+ 
++.hyperdoc-editor-shell {
++  display: grid;
++  gap: 0.7rem;
++  align-content: start;
++}
++
++.hyperdoc-editor-toolbar {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 0.45rem;
++}
++
++.hyperdoc-editor-tool {
++  background: #ffffff;
++  color: var(--ink-700);
++  border: 1px solid var(--line-300);
++  border-radius: 0.55rem;
++  padding: 0.42rem 0.68rem;
++  font-size: 0.88rem;
++  font-weight: 600;
++}
++
++.hyperdoc-editor-tool:hover:enabled {
++  background: #f4fbf8;
++}
++
++.hyperdoc-editor-tool-active {
++  border-color: #7dcfbe;
++  background: var(--accent-100);
++  color: var(--ink-900);
++}
++
++.hyperdoc-editor-warning {
++  margin: 0;
++  border-style: solid;
++  border-color: #e8d8a0;
++  background: #fff9e7;
++  color: #8a6c14;
++}
++
+ .hyperdoc-editor-content {
+   min-height: 280px;
+   margin: 0;
+diff --git a/packages/editor/src/commands.ts b/packages/editor/src/commands.ts
+index f9a22b1b4c752f6e46bc33531e873555c4425009..4a800fec852c8acbbd8b4a599b908fd9b930003e
+--- a/packages/editor/src/commands.ts
++++ b/packages/editor/src/commands.ts
+@@ -31,7 +31,6 @@
+ export interface ExecuteEditorCommandOptions {
+   editor: Editor;
+   onSave(markdown: string): void;
+-  onWarning?(message: string): void;
+ }
+ 
+ export interface ShortcutLikeEvent {
+@@ -116,6 +115,8 @@
+   { id: 'save', label: 'Save', shortcutHint: 'Cmd/Ctrl+S', toggles: false }
+ ];
+ 
++const shortcutMapsByPlatform: Partial<Record<EditorPlatform, Map<string, EditorCommandId>>> = {};
++
+ function normalizeKey(key: string, code?: string): string {
+   if (code && code.startsWith('Digit')) {
+     return code.slice(5).toLowerCase();
+@@ -169,6 +170,11 @@
+ }
+ 
+ export function getShortcutMapForPlatform(platform: EditorPlatform): Map<string, EditorCommandId> {
++  const cachedShortcuts = shortcutMapsByPlatform[platform];
++  if (cachedShortcuts) {
++    return cachedShortcuts;
++  }
++
+   const shortcuts = new Map<string, EditorCommandId>();
+ 
+   (Object.entries(commandShortcuts) as Array<[EditorCommandId, ShortcutBinding]>).forEach(
+@@ -180,6 +186,7 @@
+     }
+   );
+ 
++  shortcutMapsByPlatform[platform] = shortcuts;
+   return shortcuts;
+ }
+ 
+diff --git a/packages/editor/src/commands.unit.test.ts b/packages/editor/src/commands.unit.test.ts
+index 28b95cf1c66527caf9d4dd66650edf3b0772896e..e4b041b6c5904dbf703e603cb1774ee0e3de06d0
+--- a/packages/editor/src/commands.unit.test.ts
++++ b/packages/editor/src/commands.unit.test.ts
+@@ -127,8 +127,37 @@
+     editor.destroy();
+   });
+ 
++  it('dispatches save shortcut through command executor and returns markdown output', () => {
++    const editor = createTestEditor('<p>save me</p>');
++    const onSave = vi.fn();
++
++    const executeCommand = (commandId: EditorCommandId) =>
++      executeEditorCommand(commandId, {
++        editor,
++        onSave
++      });
++
++    const event = createShortcutEvent({
++      key: 's',
++      code: 'KeyS',
++      metaKey: true
++    });
++
++    const handled = dispatchEditorShortcut(event, {
++      platform: 'mac',
++      executeCommand
++    });
++
++    expect(handled).toBe(true);
++    expect(event.defaultPrevented).toBe(true);
++    expect(onSave).toHaveBeenCalledTimes(1);
++    expect(onSave).toHaveBeenCalledWith('save me');
++
++    editor.destroy();
++  });
++
+   it('ignores restricted OS-level shortcut conflicts with a warning', () => {
+-    const executeCommand = vi.fn<[(commandId: EditorCommandId)], boolean>(() => true);
++    const executeCommand = vi.fn((commandId: EditorCommandId) => Boolean(commandId));
+     const onWarning = vi.fn();
+     const event = createShortcutEvent({
+       key: 'F4',
+
+codex
+Implemented US-005 end-to-end.
+
+### What I changed
+- Added a shared command + shortcut system in [packages/editor/src/commands.ts](/Users/lars/hyperdoc/packages/editor/src/commands.ts) covering:
+  - bold, italic, code, heading 1/2, link, bullet/ordered lists, undo/redo, save
+  - macOS/Windows shortcut mappings
+  - restricted OS combos ignored with non-blocking warning (`Meta+Q`, `Meta+W`, `Alt+F4`)
+- Updated [packages/editor/src/MarkdownEditor.tsx](/Users/lars/hyperdoc/packages/editor/src/MarkdownEditor.tsx) to:
+  - render toolbar buttons
+  - dispatch toolbar and keyboard through the same command executor
+  - reflect active selection state via `aria-pressed`
+  - show transient warning for restricted shortcuts
+- Exported command APIs from [packages/editor/src/index.ts](/Users/lars/hyperdoc/packages/editor/src/index.ts).
+- Added toolbar styling in [apps/app-shell/src/styles.css](/Users/lars/hyperdoc/apps/app-shell/src/styles.css).
+- Added automated tests in [packages/editor/src/commands.unit.test.ts](/Users/lars/hyperdoc/packages/editor/src/commands.unit.test.ts) for:
+  - shortcut coverage across OS conventions
+  - bold shortcut mutation + markdown output
+  - shared toolbar/shortcut dispatch path
+  - save shortcut dispatch
+  - restricted shortcut warning/ignore behavior
+
+### Verification run
+Passed:
+- `npm run lint`
+- `npm run typecheck`
+- `npm run test:unit`
+- `npm run test:integration`
+- `npm run test:e2e`
+- `cargo test`
+- `cargo clippy -- -D warnings`
+- `npm run build`
+- `npm run build:desktop`
+- `npm run test:installers`
+- `timeout 20s env HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev` (startup verified)
+
+Browser verification (required frontend check) passed via `dev-browser`:
+- Opened workspace, used shortcut + toolbar, confirmed active-state toggle and restricted-shortcut warning.
+- Screenshot: `/Users/lars/.agents/skills/skills/dev-browser/tmp/us005-toolbar-shortcuts.png`
+
+### Audit before commit
+- Security: no new external input surface or unsafe eval/path/process behavior introduced.
+- Performance: shortcut map cached by platform; no heavy loops added.
+- Regression: existing editor load/save and workspace flow preserved; full gate suite passed.
+
+### Commits
+- `1ee1748 feat(editor): add toolbar shortcut command system`
+- `d894438 chore(ralph): record us-005 run progress`
+- `016ef1d chore(ralph): sync iter-5 run log`
+
+Progress entry appended to:
+- [progress.md](/Users/lars/hyperdoc/.ralph/progress.md)
+
+<promise>COMPLETE</promise>
+diff --git a/apps/app-shell/src/styles.css b/apps/app-shell/src/styles.css
+index 3ab4623ede8a5b3aca6e57a1ff66d2000b695a92..afb9d0ed35aeaf923c0ca2298fda3d33016a06a3
+--- a/apps/app-shell/src/styles.css
++++ b/apps/app-shell/src/styles.css
+@@ -299,6 +299,46 @@
+   font-weight: 650;
+ }
+ 
++.hyperdoc-editor-shell {
++  display: grid;
++  gap: 0.7rem;
++  align-content: start;
++}
++
++.hyperdoc-editor-toolbar {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 0.45rem;
++}
++
++.hyperdoc-editor-tool {
++  background: #ffffff;
++  color: var(--ink-700);
++  border: 1px solid var(--line-300);
++  border-radius: 0.55rem;
++  padding: 0.42rem 0.68rem;
++  font-size: 0.88rem;
++  font-weight: 600;
++}
++
++.hyperdoc-editor-tool:hover:enabled {
++  background: #f4fbf8;
++}
++
++.hyperdoc-editor-tool-active {
++  border-color: #7dcfbe;
++  background: var(--accent-100);
++  color: var(--ink-900);
++}
++
++.hyperdoc-editor-warning {
++  margin: 0;
++  border-style: solid;
++  border-color: #e8d8a0;
++  background: #fff9e7;
++  color: #8a6c14;
++}
++
+ .hyperdoc-editor-content {
+   min-height: 280px;
+   margin: 0;
+diff --git a/packages/editor/src/commands.ts b/packages/editor/src/commands.ts
+index f9a22b1b4c752f6e46bc33531e873555c4425009..4a800fec852c8acbbd8b4a599b908fd9b930003e
+--- a/packages/editor/src/commands.ts
++++ b/packages/editor/src/commands.ts
+@@ -31,7 +31,6 @@
+ export interface ExecuteEditorCommandOptions {
+   editor: Editor;
+   onSave(markdown: string): void;
+-  onWarning?(message: string): void;
+ }
+ 
+ export interface ShortcutLikeEvent {
+@@ -116,6 +115,8 @@
+   { id: 'save', label: 'Save', shortcutHint: 'Cmd/Ctrl+S', toggles: false }
+ ];
+ 
++const shortcutMapsByPlatform: Partial<Record<EditorPlatform, Map<string, EditorCommandId>>> = {};
++
+ function normalizeKey(key: string, code?: string): string {
+   if (code && code.startsWith('Digit')) {
+     return code.slice(5).toLowerCase();
+@@ -169,6 +170,11 @@
+ }
+ 
+ export function getShortcutMapForPlatform(platform: EditorPlatform): Map<string, EditorCommandId> {
++  const cachedShortcuts = shortcutMapsByPlatform[platform];
++  if (cachedShortcuts) {
++    return cachedShortcuts;
++  }
++
+   const shortcuts = new Map<string, EditorCommandId>();
+ 
+   (Object.entries(commandShortcuts) as Array<[EditorCommandId, ShortcutBinding]>).forEach(
+@@ -180,6 +186,7 @@
+     }
+   );
+ 
++  shortcutMapsByPlatform[platform] = shortcuts;
+   return shortcuts;
+ }
+ 
+diff --git a/packages/editor/src/commands.unit.test.ts b/packages/editor/src/commands.unit.test.ts
+index 28b95cf1c66527caf9d4dd66650edf3b0772896e..e4b041b6c5904dbf703e603cb1774ee0e3de06d0
+--- a/packages/editor/src/commands.unit.test.ts
++++ b/packages/editor/src/commands.unit.test.ts
+@@ -127,8 +127,37 @@
+     editor.destroy();
+   });
+ 
++  it('dispatches save shortcut through command executor and returns markdown output', () => {
++    const editor = createTestEditor('<p>save me</p>');
++    const onSave = vi.fn();
++
++    const executeCommand = (commandId: EditorCommandId) =>
++      executeEditorCommand(commandId, {
++        editor,
++        onSave
++      });
++
++    const event = createShortcutEvent({
++      key: 's',
++      code: 'KeyS',
++      metaKey: true
++    });
++
++    const handled = dispatchEditorShortcut(event, {
++      platform: 'mac',
++      executeCommand
++    });
++
++    expect(handled).toBe(true);
++    expect(event.defaultPrevented).toBe(true);
++    expect(onSave).toHaveBeenCalledTimes(1);
++    expect(onSave).toHaveBeenCalledWith('save me');
++
++    editor.destroy();
++  });
++
+   it('ignores restricted OS-level shortcut conflicts with a warning', () => {
+-    const executeCommand = vi.fn<[(commandId: EditorCommandId)], boolean>(() => true);
++    const executeCommand = vi.fn((commandId: EditorCommandId) => Boolean(commandId));
+     const onWarning = vi.fn();
+     const event = createShortcutEvent({
+       key: 'F4',
+
+tokens used
+236,646
+Implemented US-005 end-to-end.
+
+### What I changed
+- Added a shared command + shortcut system in [packages/editor/src/commands.ts](/Users/lars/hyperdoc/packages/editor/src/commands.ts) covering:
+  - bold, italic, code, heading 1/2, link, bullet/ordered lists, undo/redo, save
+  - macOS/Windows shortcut mappings
+  - restricted OS combos ignored with non-blocking warning (`Meta+Q`, `Meta+W`, `Alt+F4`)
+- Updated [packages/editor/src/MarkdownEditor.tsx](/Users/lars/hyperdoc/packages/editor/src/MarkdownEditor.tsx) to:
+  - render toolbar buttons
+  - dispatch toolbar and keyboard through the same command executor
+  - reflect active selection state via `aria-pressed`
+  - show transient warning for restricted shortcuts
+- Exported command APIs from [packages/editor/src/index.ts](/Users/lars/hyperdoc/packages/editor/src/index.ts).
+- Added toolbar styling in [apps/app-shell/src/styles.css](/Users/lars/hyperdoc/apps/app-shell/src/styles.css).
+- Added automated tests in [packages/editor/src/commands.unit.test.ts](/Users/lars/hyperdoc/packages/editor/src/commands.unit.test.ts) for:
+  - shortcut coverage across OS conventions
+  - bold shortcut mutation + markdown output
+  - shared toolbar/shortcut dispatch path
+  - save shortcut dispatch
+  - restricted shortcut warning/ignore behavior
+
+### Verification run
+Passed:
+- `npm run lint`
+- `npm run typecheck`
+- `npm run test:unit`
+- `npm run test:integration`
+- `npm run test:e2e`
+- `cargo test`
+- `cargo clippy -- -D warnings`
+- `npm run build`
+- `npm run build:desktop`
+- `npm run test:installers`
+- `timeout 20s env HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev` (startup verified)
+
+Browser verification (required frontend check) passed via `dev-browser`:
+- Opened workspace, used shortcut + toolbar, confirmed active-state toggle and restricted-shortcut warning.
+- Screenshot: `/Users/lars/.agents/skills/skills/dev-browser/tmp/us005-toolbar-shortcuts.png`
+
+### Audit before commit
+- Security: no new external input surface or unsafe eval/path/process behavior introduced.
+- Performance: shortcut map cached by platform; no heavy loops added.
+- Regression: existing editor load/save and workspace flow preserved; full gate suite passed.
+
+### Commits
+- `1ee1748 feat(editor): add toolbar shortcut command system`
+- `d894438 chore(ralph): record us-005 run progress`
+- `016ef1d chore(ralph): sync iter-5 run log`
+
+Progress entry appended to:
+- [progress.md](/Users/lars/hyperdoc/.ralph/progress.md)
+
+<promise>COMPLETE</promise>

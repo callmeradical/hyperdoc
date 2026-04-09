@@ -265,7 +265,7 @@
     {
       "id": "US-005",
       "title": "Add toolbar and keyboard shortcut command system",
-      "status": "in_progress",
+      "status": "done",
       "dependsOn": [
         "US-004"
       ],
@@ -278,13 +278,13 @@
         "Negative case: shortcut conflicts with restricted OS-level combos are ignored with non-blocking warning and no editor crash."
       ],
       "startedAt": "2026-04-09T19:10:15.779851+00:00",
-      "completedAt": null,
-      "updatedAt": "2026-04-09T19:10:15.780027+00:00"
+      "completedAt": "2026-04-09T19:22:09.647182+00:00",
+      "updatedAt": "2026-04-09T19:22:09.646845+00:00"
     },
     {
       "id": "US-006",
       "title": "Implement theme engine with six preset themes",
-      "status": "open",
+      "status": "in_progress",
       "dependsOn": [
         "US-004"
       ],
@@ -295,7 +295,10 @@
         "Implement route `/repo/:repoId/settings` section for theme selection with preview state.",
         "Example case: switching from `Cadmium Light` to `One Dark` updates editor/background/selection colors without reload.",
         "Negative case: invalid or missing theme key falls back to safe default theme and logs structured warning."
-      ]
+      ],
+      "startedAt": "2026-04-09T19:22:11.734021+00:00",
+      "completedAt": null,
+      "updatedAt": "2026-04-09T19:22:11.734431+00:00"
     },
     {
       "id": "US-007",

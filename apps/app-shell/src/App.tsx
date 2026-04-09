@@ -1,4 +1,11 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  applyTheme,
+  getDefaultThemeKey,
+  getThemeByKey,
+  SAFE_DEFAULT_THEME_KEY,
+  THEMES
+} from '@hyperdoc/themes';
 import { EditorPane } from './components/EditorPane';
 import { SidebarFileTree } from './components/SidebarFileTree';
 import { StatusBar } from './components/StatusBar';
@@ -13,6 +20,10 @@ type Route =
       kind: 'workspace';
       repoId: string;
       filePath: string | null;
+    }
+  | {
+      kind: 'settings';
+      repoId: string;
     };
 
 interface RepoRegistryEntry {
@@ -41,7 +52,10 @@ interface InitPrompt {
   details: string;
 }
 
+type RepoThemeOverrides = Record<string, string>;
+
 const REPO_REGISTRY_KEY = 'hyperdoc.repo-registry.v1';
+const REPO_THEME_OVERRIDES_KEY = 'hyperdoc.repo-theme-overrides.v1';
 
 const DEFAULT_AUTO_COMMIT_CONFIG = {
   enabled: false,
@@ -86,6 +100,14 @@ function parseRoute(pathname: string): Route {
     return { kind: 'welcome' };
   }
 
+  const settingsMatch = pathname.match(/^\/repo\/([^/]+)\/settings$/);
+  if (settingsMatch) {
+    return {
+      kind: 'settings',
+      repoId: decodeRouteSegment(settingsMatch[1])
+    };
+  }
+
   const workspaceMatch = pathname.match(/^\/repo\/([^/]+)\/file(?:\/(.*))?$/);
   if (workspaceMatch) {
     const repoId = decodeRouteSegment(workspaceMatch[1]);
@@ -107,6 +129,10 @@ function buildWorkspacePath(repoId: string, filePath: string | null): string {
   }
 
   return `/repo/${encodedRepoId}/file/${encodeFilePath(filePath)}`;
+}
+
+function buildSettingsPath(repoId: string): string {
+  return `/repo/${encodeURIComponent(repoId)}/settings`;
 }
 
 function normalizeInputPath(value: string): string {
@@ -149,6 +175,53 @@ function writeRepoRegistry(entries: RepoRegistryEntry[]): void {
   }
 
   window.localStorage.setItem(REPO_REGISTRY_KEY, JSON.stringify(entries));
+}
+
+function readRepoThemeOverrides(): RepoThemeOverrides {
+  if (typeof window === 'undefined') {
+    return {};
+  }
+
+  try {
+    const raw = window.localStorage.getItem(REPO_THEME_OVERRIDES_KEY);
+    if (!raw) {
+      return {};
+    }
+
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') {
+      return {};
+    }
+
+    const sanitizedOverrides: RepoThemeOverrides = {};
+    Object.entries(parsed).forEach(([repoId, themeKey]) => {
+      if (typeof repoId !== 'string' || typeof themeKey !== 'string') {
+        return;
+      }
+
+      sanitizedOverrides[repoId] = themeKey;
+    });
+
+    return sanitizedOverrides;
+  } catch {
+    return {};
+  }
+}
+
+function writeRepoThemeOverrides(overrides: RepoThemeOverrides): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  window.localStorage.setItem(REPO_THEME_OVERRIDES_KEY, JSON.stringify(overrides));
+}
+
+function readSystemDarkPreference(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
 function generateRepoId(rootPath: string): string {
@@ -265,6 +338,11 @@ export function App() {
   const route = useMemo(() => parseRoute(pathname), [pathname]);
 
   const [repoRegistry, setRepoRegistry] = useState<RepoRegistryEntry[]>(readRepoRegistry);
+  const [repoThemeOverrides, setRepoThemeOverrides] = useState<RepoThemeOverrides>(
+    readRepoThemeOverrides
+  );
+  const [prefersDarkMode, setPrefersDarkMode] = useState(readSystemDarkPreference);
+  const [themePreviewKey, setThemePreviewKey] = useState<string | null>(null);
 
   const [openLocalPath, setOpenLocalPath] = useState('/demo/hyperdoc');
   const [cloneRemoteUrl, setCloneRemoteUrl] = useState('https://example.com/hyperdoc.git');
@@ -285,10 +363,17 @@ export function App() {
   const [lastAction, setLastAction] = useState<string | null>(null);
 
   const activeRepo =
-    route.kind === 'workspace'
+    route.kind === 'workspace' || route.kind === 'settings'
       ? repoRegistry.find((entry) => entry.id === route.repoId) ?? null
       : null;
   const activeFilePath = route.kind === 'workspace' ? route.filePath : null;
+  const settingsRepoId = route.kind === 'settings' ? route.repoId : null;
+
+  const systemThemeKey = useMemo(() => getDefaultThemeKey(prefersDarkMode), [prefersDarkMode]);
+  const activeRepoThemeOverride = activeRepo ? repoThemeOverrides[activeRepo.id] ?? null : null;
+  const themeKeyToApply = themePreviewKey ?? activeRepoThemeOverride ?? systemThemeKey;
+  const activeTheme =
+    getThemeByKey(themeKeyToApply) ?? getThemeByKey(SAFE_DEFAULT_THEME_KEY) ?? THEMES[0];
 
   const navigate = useCallback((nextPathname: string, replace = false) => {
     if (typeof window !== 'undefined') {
@@ -320,6 +405,35 @@ export function App() {
       navigate('/welcome', true);
     }
   }, [pathname, navigate]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    setPrefersDarkMode(mediaQuery.matches);
+
+    const handleMediaQueryChange = (event: MediaQueryListEvent) => {
+      setPrefersDarkMode(event.matches);
+    };
+
+    mediaQuery.addEventListener('change', handleMediaQueryChange);
+    return () => mediaQuery.removeEventListener('change', handleMediaQueryChange);
+  }, []);
+
+  useEffect(() => {
+    applyTheme(themeKeyToApply);
+  }, [themeKeyToApply]);
+
+  useEffect(() => {
+    if (route.kind !== 'settings') {
+      setThemePreviewKey(null);
+      return;
+    }
+
+    setThemePreviewKey(null);
+  }, [route.kind, settingsRepoId]);
 
   const registerRepo = useCallback(
     (repo: RepoInfo, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
@@ -432,7 +546,7 @@ export function App() {
   );
 
   useEffect(() => {
-    if (!activeRepo || route.kind !== 'workspace') {
+    if (!activeRepo || (route.kind !== 'workspace' && route.kind !== 'settings')) {
       setRepoFilesState({
         isLoading: false,
         files: [],
@@ -442,6 +556,10 @@ export function App() {
       setTabOrder([]);
       setTabs({});
       setLastAction(null);
+      return;
+    }
+
+    if (route.kind === 'settings') {
       return;
     }
 
@@ -668,6 +786,59 @@ export function App() {
     [activeFilePath, activeRepo, navigate]
   );
 
+  const handleOpenSettings = useCallback(() => {
+    if (!activeRepo) {
+      return;
+    }
+
+    navigate(buildSettingsPath(activeRepo.id));
+  }, [activeRepo, navigate]);
+
+  const handlePreviewThemeSelection = useCallback((themeKey: string) => {
+    setThemePreviewKey(themeKey);
+    const nextTheme = getThemeByKey(themeKey);
+    if (nextTheme) {
+      setLastAction(`Previewing ${nextTheme.name}`);
+    }
+  }, []);
+
+  const handleSaveThemeSelection = useCallback(() => {
+    if (!activeRepo || !themePreviewKey) {
+      return;
+    }
+
+    const resolvedTheme = applyTheme(themePreviewKey, { target: null });
+
+    setRepoThemeOverrides((currentOverrides) => {
+      const nextOverrides = {
+        ...currentOverrides,
+        [activeRepo.id]: resolvedTheme.key
+      };
+      writeRepoThemeOverrides(nextOverrides);
+      return nextOverrides;
+    });
+
+    setThemePreviewKey(null);
+    setLastAction(`Theme set to ${resolvedTheme.name}`);
+  }, [activeRepo, themePreviewKey]);
+
+  const handleUseSystemTheme = useCallback(() => {
+    if (!activeRepo) {
+      return;
+    }
+
+    setRepoThemeOverrides((currentOverrides) => {
+      const nextOverrides = { ...currentOverrides };
+      delete nextOverrides[activeRepo.id];
+      writeRepoThemeOverrides(nextOverrides);
+      return nextOverrides;
+    });
+
+    setThemePreviewKey(null);
+    const resolvedSystemTheme = getThemeByKey(systemThemeKey) ?? getThemeByKey(SAFE_DEFAULT_THEME_KEY);
+    setLastAction(`Theme reset to system default (${resolvedSystemTheme?.name ?? systemThemeKey})`);
+  }, [activeRepo, systemThemeKey]);
+
   const handleSave = useCallback(
     async (markdown: string) => {
       if (!activeRepo || !activeFilePath) {
@@ -846,6 +1017,95 @@ export function App() {
     );
   }
 
+  if (route.kind === 'settings') {
+    const selectedThemeKey = themePreviewKey ?? activeRepoThemeOverride ?? systemThemeKey;
+    const selectedTheme =
+      getThemeByKey(selectedThemeKey) ?? getThemeByKey(SAFE_DEFAULT_THEME_KEY) ?? THEMES[0];
+    const overrideTheme =
+      activeRepoThemeOverride !== null ? getThemeByKey(activeRepoThemeOverride) : null;
+    const systemTheme =
+      getThemeByKey(systemThemeKey) ?? getThemeByKey(SAFE_DEFAULT_THEME_KEY) ?? THEMES[0];
+
+    return (
+      <main className="workspace-layout">
+        <header className="workspace-header">
+          <div>
+            <h1>{activeRepo.label} Settings</h1>
+            <p>{activeRepo.rootPath}</p>
+          </div>
+          <div className="workspace-header-actions">
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => navigate(buildWorkspacePath(activeRepo.id, null), true)}
+            >
+              Back to workspace
+            </button>
+            <button type="button" className="button-secondary" onClick={() => navigate('/welcome')}>
+              Back to welcome
+            </button>
+          </div>
+        </header>
+
+        <section className="settings-panel" aria-label="Repository settings">
+          <h2>Theme</h2>
+          <p>
+            Hyperdoc follows your OS preference by default. Current system appearance maps to{' '}
+            <strong>{systemTheme.name}</strong>.
+          </p>
+
+          {themePreviewKey ? (
+            <p className="panel-state">
+              Previewing <strong>{selectedTheme.name}</strong>. Save to persist this selection for{' '}
+              <strong>{activeRepo.label}</strong>.
+            </p>
+          ) : null}
+
+          {!themePreviewKey && overrideTheme ? (
+            <p className="panel-state">
+              Persisted override: <strong>{overrideTheme.name}</strong>
+            </p>
+          ) : null}
+
+          {!themePreviewKey && !overrideTheme ? (
+            <p className="panel-state">No repository override is set. Using system default theme.</p>
+          ) : null}
+
+          <div className="theme-grid" role="radiogroup" aria-label="Theme presets">
+            {THEMES.map((theme) => {
+              const selected = selectedTheme.key === theme.key;
+              return (
+                <label
+                  key={theme.key}
+                  className={selected ? 'theme-option theme-option-selected' : 'theme-option'}
+                >
+                  <input
+                    type="radio"
+                    name="repo-theme"
+                    value={theme.key}
+                    checked={selected}
+                    onChange={() => handlePreviewThemeSelection(theme.key)}
+                  />
+                  <span className="theme-option-name">{theme.name}</span>
+                  <span className="theme-option-key">{theme.key}</span>
+                </label>
+              );
+            })}
+          </div>
+
+          <div className="dialog-actions">
+            <button type="button" onClick={handleSaveThemeSelection} disabled={themePreviewKey === null}>
+              Save theme
+            </button>
+            <button type="button" className="button-secondary" onClick={handleUseSystemTheme}>
+              Use system default
+            </button>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
   const activeTab = activeFilePath ? tabs[activeFilePath] ?? null : null;
 
   const workspaceTabs = tabOrder.map((path) => {
@@ -864,10 +1124,16 @@ export function App() {
         <div>
           <h1>{activeRepo.label}</h1>
           <p>{activeRepo.rootPath}</p>
+          <p>Theme: {activeTheme.name}</p>
         </div>
-        <button type="button" className="button-secondary" onClick={() => navigate('/welcome')}>
-          Back to welcome
-        </button>
+        <div className="workspace-header-actions">
+          <button type="button" className="button-secondary" onClick={handleOpenSettings}>
+            Theme settings
+          </button>
+          <button type="button" className="button-secondary" onClick={() => navigate('/welcome')}>
+            Back to welcome
+          </button>
+        </div>
       </header>
 
       <div className="workspace-content">
