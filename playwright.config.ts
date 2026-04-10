@@ -5,5 +5,9 @@ export default defineConfig({
   testMatch: '**/*.e2e.ts',
   timeout: 30_000,
   fullyParallel: false,
-  reporter: [['list']]
+  reporter: [['list']],
+  use: {
+    baseURL: 'http://localhost:5173',
+    headless: true
+  }
 });

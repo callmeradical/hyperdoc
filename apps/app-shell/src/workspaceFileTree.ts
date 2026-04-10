@@ -133,6 +133,55 @@ export function listVisibleFileTreeNodes(
   return visibleNodes;
 }
 
+export interface ProjectGroup {
+  directoryPath: string;
+  label: string;
+  documents: FileTreeLeafNode[];
+  subDirectories: DirectoryTreeNode[];
+}
+
+function humanProjectName(dirName: string): string {
+  return dirName
+    .replace(/[-_]+/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export const TRASH_DIR = '.trash';
+
+export function groupFileTreeByProject(index: FileTreeIndex): {
+  projects: ProjectGroup[];
+  uncategorizedDocs: FileTreeLeafNode[];
+  trash: FileTreeLeafNode[];
+} {
+  const rootChildren = index.childrenByDirectory[''] ?? [];
+  const projects: ProjectGroup[] = [];
+  const uncategorizedDocs: FileTreeLeafNode[] = [];
+  let trash: FileTreeLeafNode[] = [];
+
+  for (const node of rootChildren) {
+    if (node.kind === 'directory') {
+      if (node.name === TRASH_DIR) {
+        const children = index.childrenByDirectory[node.path] ?? [];
+        trash = children.filter((c): c is FileTreeLeafNode => c.kind === 'file');
+        continue;
+      }
+      const children = index.childrenByDirectory[node.path] ?? [];
+      const documents = children.filter((c): c is FileTreeLeafNode => c.kind === 'file');
+      const subDirectories = children.filter((c): c is DirectoryTreeNode => c.kind === 'directory');
+      projects.push({
+        directoryPath: node.path,
+        label: humanProjectName(node.name),
+        documents,
+        subDirectories
+      });
+    } else {
+      uncategorizedDocs.push(node);
+    }
+  }
+
+  return { projects, uncategorizedDocs, trash };
+}
+
 export function resolveDirectoryIcon(isExpanded: boolean): string {
   return isExpanded ? '📂' : '📁';
 }

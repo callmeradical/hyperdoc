@@ -1,10 +1,11 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   MarkdownEditorViewState,
   MarkdownImageFileInsertRequest,
   MarkdownImageFileInsertResult
 } from '@hyperdoc/editor';
 import { listen } from '@tauri-apps/api/event';
+import { homeDir } from '@tauri-apps/api/path';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   applyTheme,
@@ -14,11 +15,20 @@ import {
   THEMES
 } from '@hyperdoc/themes';
 import { EditorPane } from './components/EditorPane';
+import { PrdScoreMargin } from './components/PrdScoreMargin';
+import { PrdScorePanel } from './components/PrdScorePanel';
+import { TableOfContents } from './components/TableOfContents';
 import { BranchSwitcher } from './components/BranchSwitcher';
 import { CommitList } from './components/CommitList';
 import { DiffViewer } from './components/DiffViewer';
 import { CollaborationSession } from './components/CollaborationSession';
-import { SidebarFileTree } from './components/SidebarFileTree';
+import { SidebarFileTree, type FilePreview } from './components/SidebarFileTree';
+import {
+  readDocumentStatusMap,
+  writeDocumentStatusMap,
+  DOCUMENT_STATUS_OPTIONS,
+  type DocumentStatus
+} from './documentStatus';
 import { StatusBar } from './components/StatusBar';
 import { TabBar } from './components/TabBar';
 import {
@@ -39,7 +49,6 @@ import {
   ExportFormat,
   FileDiffResponse,
   gitClient,
-  isNonGitError,
   RepoBranch,
   RepoInfo,
   RepoStatusResponse
@@ -83,10 +92,7 @@ interface RepoFilesState {
   errorMessage: string | null;
 }
 
-interface InitPrompt {
-  path: string;
-  details: string;
-}
+
 
 interface BranchPanelState {
   isLoading: boolean;
@@ -131,12 +137,40 @@ interface MenuActionPayload {
 const REPO_REGISTRY_KEY = 'hyperdoc.repo-registry.v1';
 const REPO_THEME_OVERRIDES_KEY = 'hyperdoc.repo-theme-overrides.v1';
 const REPO_EDITOR_MODE_OVERRIDES_KEY = 'hyperdoc.repo-editor-mode-overrides.v1';
+const PUBLISH_CONFIG_KEY = 'hyperdoc.publish-config.v1';
+const PUBLISH_STATUS_KEY = 'hyperdoc.publish-status.v1';
+
+interface PublishConfig {
+  targetRepoPath: string;
+}
+
+interface PublishRecord {
+  publishedAt: number;
+  commitHash: string;
+}
+
+type PublishStatusMap = Record<string, PublishRecord>;
+const STORE_DIR_NAME = '.hyperdocs';
+const EDITOR_FONT_SIZES = [14, 16, 17, 18, 20, 22, 24];
+const DEFAULT_EDITOR_FONT_SIZE = 17;
+const FALLBACK_STORE_PATH = '/.hyperdocs';
+
+async function resolveStorePath(): Promise<string> {
+  try {
+    const home = await homeDir();
+    const separator = home.endsWith('/') || home.endsWith('\\') ? '' : '/';
+    return `${home}${separator}${STORE_DIR_NAME}`;
+  } catch {
+    return FALLBACK_STORE_PATH;
+  }
+}
 
 const DEFAULT_AUTO_COMMIT_CONFIG = {
   enabled: false,
   debounceMs: 500,
   messageTemplate: 'Auto-save {{file_path}} at {{timestamp}}'
 };
+
 
 function readCollabEndpoint(): string {
   const endpoint = (globalThis as { __HYPERDOC_COLLAB_URL__?: unknown }).__HYPERDOC_COLLAB_URL__;
@@ -232,21 +266,7 @@ function buildWorkspacePath(repoId: string, filePath: string | null): string {
   return `/repo/${encodedRepoId}/file/${encodeFilePath(filePath)}`;
 }
 
-function buildSettingsPath(repoId: string): string {
-  return `/repo/${encodeURIComponent(repoId)}/settings`;
-}
 
-function buildHistoryPath(repoId: string, filePath: string): string {
-  return `/repo/${encodeURIComponent(repoId)}/history/${encodeFilePath(filePath)}`;
-}
-
-function buildCollabPath(roomId: string): string {
-  return `/collab/${encodeURIComponent(roomId)}`;
-}
-
-function normalizeInputPath(value: string): string {
-  return value.trim();
-}
 
 function readRepoRegistry(): RepoRegistryEntry[] {
   if (typeof window === 'undefined') {
@@ -284,6 +304,55 @@ function writeRepoRegistry(entries: RepoRegistryEntry[]): void {
   }
 
   window.localStorage.setItem(REPO_REGISTRY_KEY, JSON.stringify(entries));
+}
+
+function readPublishConfig(): PublishConfig | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(PUBLISH_CONFIG_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && typeof parsed.targetRepoPath === 'string') {
+      return { targetRepoPath: parsed.targetRepoPath };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writePublishConfig(config: PublishConfig): void {
+  if (typeof window === 'undefined') return;
+  window.localStorage.setItem(PUBLISH_CONFIG_KEY, JSON.stringify(config));
+}
+
+function readPublishStatus(): PublishStatusMap {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(PUBLISH_STATUS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const result: PublishStatusMap = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (
+        value &&
+        typeof value === 'object' &&
+        typeof (value as PublishRecord).publishedAt === 'number' &&
+        typeof (value as PublishRecord).commitHash === 'string'
+      ) {
+        result[key] = value as PublishRecord;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function writePublishStatus(status: PublishStatusMap): void {
+  if (typeof window === 'undefined') return;
+  window.localStorage.setItem(PUBLISH_STATUS_KEY, JSON.stringify(status));
 }
 
 function readRepoThemeOverrides(): RepoThemeOverrides {
@@ -436,30 +505,6 @@ function upsertRepoEntry(
   };
 }
 
-function buildSeedReadme(source: RepoRegistryEntry['source'], remoteUrl: string | null): string {
-  if (source === 'clone') {
-    return `# Cloned Repository\n\nRemote: ${remoteUrl ?? 'unknown'}\n\nThis workspace was prepared by Hyperdoc.`;
-  }
-
-  if (source === 'managed') {
-    return '# Managed Hyperdoc Repository\n\nThis repository was created from the welcome flow.';
-  }
-
-  return '# Hyperdoc Repository';
-}
-
-function buildSeedSpec(source: RepoRegistryEntry['source'], remoteUrl: string | null): string {
-  if (source === 'clone') {
-    return `# Specification\n\nSource remote: ${remoteUrl ?? 'unknown'}\n\n- [ ] Review imported project context\n- [ ] Update goals\n`;
-  }
-
-  if (source === 'managed') {
-    return '# Specification\n\n## Problem\nDescribe what this repository should solve.\n';
-  }
-
-  return '# Specification';
-}
-
 function summarizeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -556,14 +601,26 @@ export function App() {
   const [prefersDarkMode, setPrefersDarkMode] = useState(readSystemDarkPreference);
   const [themePreviewKey, setThemePreviewKey] = useState<string | null>(null);
 
-  const [openLocalPath, setOpenLocalPath] = useState('/demo/hyperdoc');
-  const [cloneRemoteUrl, setCloneRemoteUrl] = useState('https://example.com/hyperdoc.git');
-  const [cloneDestinationPath, setCloneDestinationPath] = useState('/demo/cloned-hyperdoc');
-  const [managedPath, setManagedPath] = useState('/demo/managed-hyperdoc');
-  const [collabRoomId, setCollabRoomId] = useState('shared-room');
-  const [welcomeBusyAction, setWelcomeBusyAction] = useState<string | null>(null);
-  const [welcomeErrorMessage, setWelcomeErrorMessage] = useState<string | null>(null);
-  const [initPrompt, setInitPrompt] = useState<InitPrompt | null>(null);
+  const [storeReady, setStoreReady] = useState(false);
+  const [isDarkMode, setIsDarkMode] = useState(true);
+  const [editorFontSize, setEditorFontSize] = useState(17);
+  const [filePreviews, setFilePreviews] = useState<FilePreview[]>([]);
+  const [publishConfig, setPublishConfig] = useState<PublishConfig | null>(readPublishConfig);
+  const [publishStatus, setPublishStatus] = useState<PublishStatusMap>(readPublishStatus);
+  const [documentStatusMap, setDocumentStatusMap] = useState<Record<string, DocumentStatus>>(readDocumentStatusMap);
+  const [publishCommitMessage, setPublishCommitMessage] = useState('');
+  const [isPublishing, setIsPublishing] = useState(false);
+  const [isNewDocDialogOpen, setIsNewDocDialogOpen] = useState(false);
+  const [newDocFileName, setNewDocFileName] = useState('');
+  const [newDocTargetProject, setNewDocTargetProject] = useState<string | null>(null);
+  const [isNewFolderDialogOpen, setIsNewFolderDialogOpen] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [moveTarget, setMoveTarget] = useState<string | null>(null);
+  const [moveDestination, setMoveDestination] = useState('');
+  const [newFolderName, setNewFolderName] = useState('');
+  const [publishSettingsPath, setPublishSettingsPath] = useState('');
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
   const [repoFilesState, setRepoFilesState] = useState<RepoFilesState>({
     isLoading: false,
@@ -597,8 +654,8 @@ export function App() {
     diffIsLoading: false,
     diffErrorMessage: null
   });
-  const [manualCommitMessage, setManualCommitMessage] = useState('Update workspace changes');
-  const [isCommitting, setIsCommitting] = useState(false);
+  const [, setManualCommitMessage] = useState('Update workspace changes');
+  const [, setIsCommitting] = useState(false);
   const [exportState, setExportState] = useState<ExportState>({
     isExporting: false,
     format: null,
@@ -620,7 +677,7 @@ export function App() {
   const activeFilePath = route.kind === 'workspace' ? route.filePath : null;
   const historyFilePath = route.kind === 'history' ? route.filePath : null;
   const settingsRepoId = route.kind === 'settings' ? route.repoId : null;
-  const dirtyTabPaths = useMemo(() => getDirtyTabPaths(tabOrder, tabs), [tabOrder, tabs]);
+
 
   const systemThemeKey = useMemo(() => getDefaultThemeKey(prefersDarkMode), [prefersDarkMode]);
   const collabEndpoint = useMemo(() => readCollabEndpoint(), []);
@@ -632,8 +689,6 @@ export function App() {
   );
   const activeEditorMode = activeEditorModePreference.mode;
   const themeKeyToApply = themePreviewKey ?? activeRepoThemeOverride ?? systemThemeKey;
-  const activeTheme =
-    getThemeByKey(themeKeyToApply) ?? getThemeByKey(SAFE_DEFAULT_THEME_KEY) ?? THEMES[0];
 
   useEffect(() => {
     tabsRef.current = tabs;
@@ -722,6 +777,14 @@ export function App() {
   }, [themeKeyToApply]);
 
   useEffect(() => {
+    document.documentElement.setAttribute('data-theme', isDarkMode ? 'dark' : 'light');
+  }, [isDarkMode]);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--hd-font-size-editor', `${editorFontSize}px`);
+  }, [editorFontSize]);
+
+  useEffect(() => {
     if (route.kind !== 'settings') {
       setThemePreviewKey(null);
       return;
@@ -745,6 +808,43 @@ export function App() {
     [repoRegistry]
   );
 
+  // Auto-initialize the .hyperdocs store and navigate into it on welcome
+  useEffect(() => {
+    if (route.kind !== 'welcome') {
+      return;
+    }
+
+    let cancelled = false;
+
+    async function bootStore() {
+      try {
+        const storePath = await resolveStorePath();
+        let repo: RepoInfo;
+        try {
+          repo = await gitClient.repoOpen(storePath);
+        } catch {
+          repo = await gitClient.repoInit(storePath);
+        }
+
+        if (cancelled) return;
+        setStoreReady(true);
+
+        // Register and navigate straight into the workspace
+        const entry = registerRepo(repo, 'managed', null);
+        if (entry && !cancelled) {
+          navigate(buildWorkspacePath(entry.id, null));
+        }
+      } catch {
+        if (!cancelled) {
+          setStoreReady(true);
+        }
+      }
+    }
+
+    bootStore();
+    return () => { cancelled = true; };
+  }, [route.kind, navigate, registerRepo]);
+
   const refreshRepoFiles = useCallback(async (repoPath: string) => {
     setRepoFilesState((current) => ({
       ...current,
@@ -767,6 +867,48 @@ export function App() {
       });
     }
   }, []);
+
+  // Load file previews (first non-heading line of each file) for sidebar
+  useEffect(() => {
+    if (!activeRepo || repoFilesState.files.length === 0) {
+      setFilePreviews([]);
+      return;
+    }
+
+    let cancelled = false;
+    async function loadPreviews() {
+      const previews: FilePreview[] = [];
+      for (const filePath of repoFilesState.files) {
+        if (cancelled) return;
+        try {
+          const file = await gitClient.fileRead(activeRepo!.rootPath, filePath);
+          const lines = file.contents.split('\n');
+          const snippetLine = lines.find((l) => {
+            const trimmed = l.trim();
+            if (!trimmed) return false;
+            if (/^#{1,6}\s/.test(trimmed)) return false;
+            if (/^[-*_]{3,}$/.test(trimmed)) return false;
+            if (/^[>|]/.test(trimmed)) return false;
+            return true;
+          }) ?? '';
+          const cleanSnippet = snippetLine
+            .trim()
+            .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+            .replace(/[*_~`]+/g, '')
+            .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+            .trim()
+            .slice(0, 80);
+          previews.push({ path: filePath, snippet: cleanSnippet });
+        } catch {
+          previews.push({ path: filePath, snippet: '' });
+        }
+      }
+      if (!cancelled) setFilePreviews(previews);
+    }
+
+    loadPreviews();
+    return () => { cancelled = true; };
+  }, [activeRepo, repoFilesState.files]);
 
   const refreshRepoStatus = useCallback(async (repoPath: string) => {
     try {
@@ -887,30 +1029,7 @@ export function App() {
     []
   );
 
-  const seedRepoFiles = useCallback(
-    async (repoPath: string, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
-      const existingFiles = await gitClient.repoFiles(repoPath);
 
-      if (!existingFiles.includes('README.md')) {
-        await gitClient.fileWrite(
-          repoPath,
-          'README.md',
-          `${buildSeedReadme(source, remoteUrl)}\n`,
-          DEFAULT_AUTO_COMMIT_CONFIG
-        );
-      }
-
-      if (!existingFiles.includes('docs/spec.md')) {
-        await gitClient.fileWrite(
-          repoPath,
-          'docs/spec.md',
-          `${buildSeedSpec(source, remoteUrl)}\n`,
-          DEFAULT_AUTO_COMMIT_CONFIG
-        );
-      }
-    },
-    []
-  );
 
   useEffect(() => {
     if (!activeRepo || (route.kind !== 'workspace' && route.kind !== 'settings' && route.kind !== 'history')) {
@@ -1120,139 +1239,269 @@ export function App() {
       });
   }, [activeRepo, fileHistoryState.selectedCommitHash, route]);
 
-  const openWorkspaceRepo = useCallback(
-    (repo: RepoInfo, source: RepoRegistryEntry['source'], remoteUrl: string | null) => {
-      const selectedEntry = registerRepo(repo, source, remoteUrl);
-      if (!selectedEntry) {
-        return;
-      }
 
-      navigate(buildWorkspacePath(selectedEntry.id, null));
-    },
-    [navigate, registerRepo]
-  );
 
-  const handleOpenLocalRepo = useCallback(
-    async (event: FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
-      setWelcomeErrorMessage(null);
+  const handleSetDocumentStatus = useCallback((filePath: string, status: DocumentStatus) => {
+    const next = { ...documentStatusMap, [filePath]: status };
+    setDocumentStatusMap(next);
+    writeDocumentStatusMap(next);
+  }, [documentStatusMap]);
 
-      const path = normalizeInputPath(openLocalPath);
-      if (!path) {
-        setWelcomeErrorMessage('Provide a folder path before opening a repository.');
-        return;
-      }
+  const handleNewDocument = useCallback(async () => {
+    if (!activeRepo) return;
+    let name = newDocFileName.trim();
+    if (!name) return;
+    if (!name.endsWith('.md')) name = `${name}.md`;
 
-      setWelcomeBusyAction('open-local');
-
-      try {
-        const repo = await gitClient.repoOpen(path);
-        setInitPrompt(null);
-        openWorkspaceRepo(repo, 'local', null);
-      } catch (error) {
-        if (isNonGitError(error)) {
-          setInitPrompt({
-            path,
-            details: summarizeError(error)
-          });
-        } else {
-          setWelcomeErrorMessage(`Unable to open repository: ${summarizeError(error)}`);
-        }
-      } finally {
-        setWelcomeBusyAction(null);
-      }
-    },
-    [openLocalPath, openWorkspaceRepo]
-  );
-
-  const handleInitializeFromPrompt = useCallback(async () => {
-    if (!initPrompt) {
-      return;
-    }
-
-    setWelcomeBusyAction('init-from-dialog');
-    setWelcomeErrorMessage(null);
+    const filePath = newDocTargetProject ? `${newDocTargetProject}/${name}` : name;
+    const title = name.replace(/\.md$/i, '');
 
     try {
-      const repo = await gitClient.repoInit(initPrompt.path);
-      await seedRepoFiles(repo.rootPath, 'managed', null);
-      setInitPrompt(null);
-      openWorkspaceRepo(repo, 'managed', null);
+      await gitClient.fileWrite(activeRepo.rootPath, filePath, `# ${title}\n\n`);
+      await refreshRepoFiles(activeRepo.rootPath);
+      navigate(buildWorkspacePath(activeRepo.id, filePath));
     } catch (error) {
-      setWelcomeErrorMessage(`Unable to initialize repository: ${summarizeError(error)}`);
+      setLastAction(`Failed to create document: ${summarizeError(error)}`);
     } finally {
-      setWelcomeBusyAction(null);
+      setIsNewDocDialogOpen(false);
+      setNewDocFileName('');
+      setNewDocTargetProject(null);
     }
-  }, [initPrompt, openWorkspaceRepo, seedRepoFiles]);
+  }, [activeRepo, newDocFileName, newDocTargetProject, navigate, refreshRepoFiles]);
 
-  const handleCloneRepo = useCallback(
-    async (event: FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
-      setWelcomeErrorMessage(null);
+  const handleNewProject = useCallback(async () => {
+    if (!activeRepo) return;
+    const name = newFolderName.trim();
+    if (!name) return;
 
-      const remoteUrl = cloneRemoteUrl.trim();
-      const destinationPath = normalizeInputPath(cloneDestinationPath);
+    const slug = name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+    if (!slug) return;
 
-      if (!remoteUrl || !destinationPath) {
-        setWelcomeErrorMessage('Provide both remote URL and destination path for clone.');
-        return;
+    try {
+      // Create a starter document inside the project so it's visible
+      const starterPath = `${slug}/untitled.md`;
+      await gitClient.fileWrite(activeRepo.rootPath, starterPath, `# Untitled\n\n`);
+      await refreshRepoFiles(activeRepo.rootPath);
+      navigate(buildWorkspacePath(activeRepo.id, starterPath));
+      setLastAction(`Created project "${name}"`);
+    } catch (error) {
+      setLastAction(`Failed to create project: ${summarizeError(error)}`);
+    } finally {
+      setIsNewFolderDialogOpen(false);
+      setNewFolderName('');
+    }
+  }, [activeRepo, newFolderName, refreshRepoFiles, navigate]);
+
+  const handleToggleDrawer = useCallback(() => {
+    setIsDrawerOpen((open) => {
+      if (!open) {
+        setPublishCommitMessage('');
+        setPublishSettingsPath(publishConfig?.targetRepoPath ?? '');
+      }
+      return !open;
+    });
+  }, [publishConfig]);
+
+  const handleDeleteDocument = useCallback(async () => {
+    if (!activeRepo || !activeFilePath) return;
+    try {
+      const fileName = activeFilePath.split('/').pop() ?? activeFilePath;
+      const trashPath = `.trash/${fileName}`;
+      const content = await gitClient.fileRead(activeRepo.rootPath, activeFilePath);
+      await gitClient.fileWrite(activeRepo.rootPath, trashPath, content.contents);
+      await gitClient.fileDelete(activeRepo.rootPath, activeFilePath);
+      await refreshRepoFiles(activeRepo.rootPath);
+      navigate(buildWorkspacePath(activeRepo.id, null));
+      setLastAction(`Moved "${fileName}" to Trash`);
+    } catch (error) {
+      setLastAction(`Delete failed: ${summarizeError(error)}`);
+    }
+  }, [activeRepo, activeFilePath, refreshRepoFiles, navigate]);
+
+  const handleRenameDocument = useCallback(async () => {
+    if (!activeRepo || !renameTarget) return;
+    const newName = renameValue.trim();
+    if (!newName) return;
+
+    const dir = renameTarget.includes('/') ? renameTarget.substring(0, renameTarget.lastIndexOf('/')) : '';
+    const newPath = dir ? `${dir}/${newName.endsWith('.md') ? newName : `${newName}.md`}` : (newName.endsWith('.md') ? newName : `${newName}.md`);
+
+    try {
+      const content = await gitClient.fileRead(activeRepo.rootPath, renameTarget);
+      await gitClient.fileWrite(activeRepo.rootPath, newPath, content.contents);
+      await gitClient.fileDelete(activeRepo.rootPath, renameTarget);
+      await refreshRepoFiles(activeRepo.rootPath);
+      if (activeFilePath === renameTarget) {
+        navigate(buildWorkspacePath(activeRepo.id, newPath));
+      }
+    } catch (error) {
+      setLastAction(`Rename failed: ${summarizeError(error)}`);
+    } finally {
+      setRenameTarget(null);
+      setRenameValue('');
+    }
+  }, [activeRepo, renameTarget, renameValue, activeFilePath, refreshRepoFiles, navigate]);
+
+  const handleMoveDocument = useCallback(async () => {
+    if (!activeRepo || !moveTarget) return;
+    const dest = moveDestination.trim();
+    if (!dest) return;
+
+    const fileName = moveTarget.split('/').pop() ?? moveTarget;
+    const slug = dest.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+    const newPath = slug ? `${slug}/${fileName}` : fileName;
+
+    try {
+      const content = await gitClient.fileRead(activeRepo.rootPath, moveTarget);
+      await gitClient.fileWrite(activeRepo.rootPath, newPath, content.contents);
+      await gitClient.fileDelete(activeRepo.rootPath, moveTarget);
+      await refreshRepoFiles(activeRepo.rootPath);
+      if (activeFilePath === moveTarget) {
+        navigate(buildWorkspacePath(activeRepo.id, newPath));
+      }
+    } catch (error) {
+      setLastAction(`Move failed: ${summarizeError(error)}`);
+    } finally {
+      setMoveTarget(null);
+      setMoveDestination('');
+    }
+  }, [activeRepo, moveTarget, moveDestination, activeFilePath, refreshRepoFiles, navigate]);
+
+  const handleDuplicateDocument = useCallback(async (filePath: string) => {
+    if (!activeRepo) return;
+    try {
+      const content = await gitClient.fileRead(activeRepo.rootPath, filePath);
+      const baseName = filePath.replace(/\.md$/i, '');
+      const newPath = `${baseName}-copy.md`;
+      await gitClient.fileWrite(activeRepo.rootPath, newPath, content.contents);
+      await refreshRepoFiles(activeRepo.rootPath);
+      navigate(buildWorkspacePath(activeRepo.id, newPath));
+      setLastAction(`Duplicated as "${newPath}"`);
+    } catch (error) {
+      setLastAction(`Duplicate failed: ${summarizeError(error)}`);
+    }
+  }, [activeRepo, refreshRepoFiles, navigate]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const meta = e.metaKey || e.ctrlKey;
+
+      // Cmd+N → new document
+      if (meta && !e.shiftKey && e.key === 'n') {
+        e.preventDefault();
+        setNewDocFileName('');
+        setIsNewDocDialogOpen(true);
       }
 
-      setWelcomeBusyAction('clone');
+      // Cmd+Shift+N → new project
+      if (meta && e.shiftKey && (e.key === 'N' || e.key === 'n')) {
+        e.preventDefault();
+        setNewFolderName('');
+        setIsNewFolderDialogOpen(true);
+      }
 
+      // Cmd+Backspace → delete document (with active file)
+      if (meta && e.key === 'Backspace' && activeFilePath) {
+        e.preventDefault();
+        void handleDeleteDocument();
+      }
+
+      // Cmd+= / Cmd++ → increase font size
+      if (meta && (e.key === '=' || e.key === '+')) {
+        e.preventDefault();
+        setEditorFontSize((s) => {
+          const idx = EDITOR_FONT_SIZES.indexOf(s);
+          return idx < EDITOR_FONT_SIZES.length - 1 ? EDITOR_FONT_SIZES[idx + 1] : s;
+        });
+      }
+
+      // Cmd+- → decrease font size
+      if (meta && e.key === '-') {
+        e.preventDefault();
+        setEditorFontSize((s) => {
+          const idx = EDITOR_FONT_SIZES.indexOf(s);
+          return idx > 0 ? EDITOR_FONT_SIZES[idx - 1] : s;
+        });
+      }
+
+      // Cmd+0 → reset font size
+      if (meta && e.key === '0') {
+        e.preventDefault();
+        setEditorFontSize(DEFAULT_EDITOR_FONT_SIZE);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeFilePath, handleDeleteDocument]);
+
+  const handleConfirmPublish = useCallback(async () => {
+    if (!publishConfig || !activeRepo || !activeFilePath) return;
+    const message = publishCommitMessage.trim();
+    if (!message) return;
+
+    setIsPublishing(true);
+    try {
+      // Read the current markdown from the active tab
+      const markdown = tabs[activeFilePath]?.markdown ?? '';
+
+      // Save to draft store first
+      await gitClient.fileWrite(activeRepo.rootPath, activeFilePath, markdown);
+
+      // Open or init the target repo
+      let targetRepo: RepoInfo;
       try {
-        const repo = await gitClient.repoClone(remoteUrl, destinationPath);
-        openWorkspaceRepo(repo, 'clone', remoteUrl);
-      } catch (error) {
-        setWelcomeErrorMessage(`Clone setup failed: ${summarizeError(error)}`);
-      } finally {
-        setWelcomeBusyAction(null);
-      }
-    },
-    [cloneDestinationPath, cloneRemoteUrl, openWorkspaceRepo]
-  );
-
-  const handleCreateManagedRepo = useCallback(
-    async (event: FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
-      setWelcomeErrorMessage(null);
-
-      const path = normalizeInputPath(managedPath);
-      if (!path) {
-        setWelcomeErrorMessage('Provide a destination path for the managed repository.');
-        return;
+        targetRepo = await gitClient.repoOpen(publishConfig.targetRepoPath);
+      } catch {
+        targetRepo = await gitClient.repoInit(publishConfig.targetRepoPath);
       }
 
-      setWelcomeBusyAction('managed');
+      // Write the file to the target repo and commit
+      await gitClient.fileWrite(targetRepo.rootPath, activeFilePath, markdown);
+      const commit = await gitClient.repoCommit(targetRepo.rootPath, message);
 
+      // Track published status
+      const nextStatus = {
+        ...publishStatus,
+        [activeFilePath]: {
+          publishedAt: Date.now(),
+          commitHash: commit.hash
+        }
+      };
+      setPublishStatus(nextStatus);
+      writePublishStatus(nextStatus);
+
+      // Auto-advance document status
+      handleSetDocumentStatus(activeFilePath, 'published');
+      setLastAction(`Published "${activeFilePath}" to ${publishConfig.targetRepoPath}`);
+      setIsDrawerOpen(false);
+      setPublishCommitMessage('');
+    } catch (error) {
+      setLastAction(`Publish failed: ${summarizeError(error)}`);
+    } finally {
+      setIsPublishing(false);
+    }
+  }, [publishConfig, activeRepo, activeFilePath, publishCommitMessage, tabs, publishStatus, handleSetDocumentStatus]);
+
+  const handleSavePublishSettings = useCallback(async () => {
+    const path = publishSettingsPath.trim();
+    if (!path) return;
+
+    try {
       try {
-        const repo = await gitClient.repoInit(path);
-        await seedRepoFiles(repo.rootPath, 'managed', null);
-        openWorkspaceRepo(repo, 'managed', null);
-      } catch (error) {
-        setWelcomeErrorMessage(`Managed repository creation failed: ${summarizeError(error)}`);
-      } finally {
-        setWelcomeBusyAction(null);
+        await gitClient.repoOpen(path);
+      } catch {
+        await gitClient.repoInit(path);
       }
-    },
-    [managedPath, openWorkspaceRepo, seedRepoFiles]
-  );
-
-  const handleOpenCollabSession = useCallback(
-    (event: FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
-      setWelcomeErrorMessage(null);
-
-      const normalizedRoomId = collabRoomId.trim();
-      if (!normalizedRoomId) {
-        setWelcomeErrorMessage('Provide a collaboration room id before joining.');
-        return;
-      }
-
-      navigate(buildCollabPath(normalizedRoomId));
-    },
-    [collabRoomId, navigate]
-  );
+      const config: PublishConfig = { targetRepoPath: path };
+      writePublishConfig(config);
+      setPublishConfig(config);
+      setLastAction(`Publish target set to ${path}`);
+    } catch (error) {
+      setLastAction(`Invalid publish target: ${summarizeError(error)}`);
+    }
+  }, [publishSettingsPath]);
 
   const syncTabViewStateFromDom = useCallback((filePath: string | null) => {
     if (!filePath || typeof document === 'undefined') {
@@ -1383,30 +1632,6 @@ export function App() {
     setIsSidebarVisible((currentValue) => !currentValue);
   }, []);
 
-  const handleOpenSettings = useCallback(() => {
-    if (!activeRepo) {
-      return;
-    }
-
-    navigate(buildSettingsPath(activeRepo.id));
-  }, [activeRepo, navigate]);
-
-  const handleOpenHistory = useCallback(() => {
-    if (!activeRepo || !activeFilePath) {
-      return;
-    }
-
-    navigate(buildHistoryPath(activeRepo.id, activeFilePath));
-  }, [activeFilePath, activeRepo, navigate]);
-
-  const handleOpenCollabFromWorkspace = useCallback(() => {
-    if (!activeRepo) {
-      return;
-    }
-
-    const roomId = activeFilePath ? `${activeRepo.id}:${activeFilePath}` : `${activeRepo.id}:workspace`;
-    navigate(buildCollabPath(roomId));
-  }, [activeFilePath, activeRepo, navigate]);
 
   const handleHistoryCommitSelection = useCallback((commitHash: string) => {
     setFileHistoryState((current) => ({
@@ -1628,46 +1853,6 @@ export function App() {
     }
   }, [activeRepo]);
 
-  const handleCommit = useCallback(async () => {
-    if (!activeRepo) {
-      return;
-    }
-
-    const normalizedMessage = manualCommitMessage.trim();
-    if (!normalizedMessage) {
-      setLastAction('Commit message cannot be empty.');
-      return;
-    }
-
-    setIsCommitting(true);
-    try {
-      const commit = await gitClient.repoCommit(activeRepo.rootPath, normalizedMessage);
-      await Promise.all([
-        refreshRepoStatus(activeRepo.rootPath),
-        refreshRepoFiles(activeRepo.rootPath),
-        refreshBranches(activeRepo.rootPath)
-      ]);
-
-      if (route.kind === 'history' && historyFilePath) {
-        await loadFileHistory(activeRepo.rootPath, historyFilePath, commit.hash);
-      }
-
-      setLastAction(`Committed ${commit.hash.slice(0, 8)}: ${commit.message}`);
-    } catch (error) {
-      setLastAction(`Commit failed: ${summarizeError(error)}`);
-    } finally {
-      setIsCommitting(false);
-    }
-  }, [
-    activeRepo,
-    historyFilePath,
-    loadFileHistory,
-    manualCommitMessage,
-    refreshBranches,
-    refreshRepoFiles,
-    refreshRepoStatus,
-    route.kind
-  ]);
 
   const handlePreviewThemeSelection = useCallback((themeKey: string) => {
     setThemePreviewKey(themeKey);
@@ -2185,110 +2370,13 @@ export function App() {
 
   if (route.kind === 'welcome') {
     return (
-      <main className="welcome-layout">
-        <header className="welcome-header">
-          <h1>Hyperdoc</h1>
-          <p>Open a git repository or create a managed workspace to start editing markdown files.</p>
-        </header>
-
-        <section className="welcome-grid">
-          <form className="welcome-card" onSubmit={handleOpenLocalRepo}>
-            <h2>Open Local Repo</h2>
-            <p>Open an existing git repository from your machine.</p>
-            <label htmlFor="open-local-path">Repository path</label>
-            <input
-              id="open-local-path"
-              type="text"
-              value={openLocalPath}
-              onChange={(event) => setOpenLocalPath(event.target.value)}
-              placeholder="/path/to/repository"
-            />
-            <button type="submit" disabled={welcomeBusyAction !== null}>
-              {welcomeBusyAction === 'open-local' ? 'Opening...' : 'Open repository'}
-            </button>
-          </form>
-
-          <form className="welcome-card" onSubmit={handleCloneRepo}>
-            <h2>Clone Repo</h2>
-            <p>Prepare a local workspace from a remote repository URL.</p>
-            <label htmlFor="clone-remote-url">Remote URL</label>
-            <input
-              id="clone-remote-url"
-              type="text"
-              value={cloneRemoteUrl}
-              onChange={(event) => setCloneRemoteUrl(event.target.value)}
-              placeholder="https://github.com/org/repo.git"
-            />
-            <label htmlFor="clone-destination-path">Destination path</label>
-            <input
-              id="clone-destination-path"
-              type="text"
-              value={cloneDestinationPath}
-              onChange={(event) => setCloneDestinationPath(event.target.value)}
-              placeholder="/path/to/local/clone"
-            />
-            <button type="submit" disabled={welcomeBusyAction !== null}>
-              {welcomeBusyAction === 'clone' ? 'Preparing...' : 'Clone repository'}
-            </button>
-          </form>
-
-          <form className="welcome-card" onSubmit={handleCreateManagedRepo}>
-            <h2>Create Managed Repo</h2>
-            <p>Create a new git repository with starter markdown files.</p>
-            <label htmlFor="managed-path">Destination path</label>
-            <input
-              id="managed-path"
-              type="text"
-              value={managedPath}
-              onChange={(event) => setManagedPath(event.target.value)}
-              placeholder="/path/to/new/repository"
-            />
-            <button type="submit" disabled={welcomeBusyAction !== null}>
-              {welcomeBusyAction === 'managed' ? 'Creating...' : 'Create repository'}
-            </button>
-          </form>
-
-          <form className="welcome-card" onSubmit={handleOpenCollabSession}>
-            <h2>Join Collaboration Room</h2>
-            <p>Open a shared live editing session at route <code>/collab/:roomId</code>.</p>
-            <label htmlFor="collab-room-id">Room id</label>
-            <input
-              id="collab-room-id"
-              type="text"
-              value={collabRoomId}
-              onChange={(event) => setCollabRoomId(event.target.value)}
-              placeholder="shared-room"
-            />
-            <button type="submit" className="button-secondary">
-              Open collaboration
-            </button>
-          </form>
-        </section>
-
-        {welcomeErrorMessage ? <p className="panel-state panel-state-error">{welcomeErrorMessage}</p> : null}
-
-        {initPrompt ? (
-          <section className="dialog-surface" role="dialog" aria-modal="true" aria-label="Initialize repository">
-            <h2>Folder is not a git repository</h2>
-            <p>
-              Hyperdoc can only open git repositories. Initialize <code>{initPrompt.path}</code> to continue.
-            </p>
-            <p className="dialog-details">{initPrompt.details}</p>
-            <div className="dialog-actions">
-              <button type="button" onClick={handleInitializeFromPrompt} disabled={welcomeBusyAction !== null}>
-                {welcomeBusyAction === 'init-from-dialog' ? 'Initializing...' : 'Initialize repository'}
-              </button>
-              <button
-                type="button"
-                className="button-secondary"
-                onClick={() => setInitPrompt(null)}
-                disabled={welcomeBusyAction !== null}
-              >
-                Cancel
-              </button>
-            </div>
-          </section>
-        ) : null}
+      <main className="wlc">
+        <div className="wlc-center">
+          <header className="wlc-hero">
+            <div className="wlc-logo-mark">H</div>
+            <p className="wlc-subtitle">{storeReady ? 'Opening workspace...' : 'Loading...'}</p>
+          </header>
+        </div>
       </main>
     );
   }
@@ -2534,7 +2622,8 @@ export function App() {
   });
   const workspaceContentClassName = [
     'workspace-content',
-    isCompactWorkspaceLayout && !isSidebarVisible ? 'workspace-content-sidebar-hidden' : ''
+    !isSidebarVisible ? 'workspace-content-sidebar-hidden' : '',
+    isDrawerOpen ? 'workspace-content-drawer-open' : ''
   ]
     .filter(Boolean)
     .join(' ');
@@ -2542,83 +2631,25 @@ export function App() {
   return (
     <main className="workspace-layout">
       <header className="workspace-header">
-        <div>
-          <h1>{activeRepo.label}</h1>
-          <p>{activeRepo.rootPath}</p>
-          <p>Theme: {activeTheme.name}</p>
-          <p>Editor mode: {EDITOR_MODE_LABELS[activeEditorMode]}</p>
-          <p>Dirty tabs: {dirtyTabPaths.length}</p>
+        <div className="workspace-header-left">
+          <button
+            type="button"
+            className="wlc-btn-ghost sidebar-toggle-btn"
+            onClick={handleToggleSidebar}
+            aria-label={isSidebarVisible ? 'Hide sidebar' : 'Show sidebar'}
+          >
+            {'\u2630'}
+          </button>
         </div>
         <div className="workspace-header-actions">
-          {isCompactWorkspaceLayout ? (
-            <button type="button" className="button-secondary" onClick={handleToggleSidebar}>
-              {isSidebarVisible ? 'Hide files' : 'Show files'}
-            </button>
-          ) : null}
-          <div className="commit-controls">
-            <input
-              type="text"
-              value={manualCommitMessage}
-              onChange={(event) => setManualCommitMessage(event.target.value)}
-              placeholder="Commit message"
-              aria-label="Commit message"
-            />
-            <button type="button" onClick={() => void handleCommit()} disabled={isCommitting}>
-              {isCommitting ? 'Committing...' : 'Commit'}
-            </button>
-          </div>
-          <div className="mode-toggle-group" role="radiogroup" aria-label="Workspace editing mode">
-            {EDITOR_MODE_OPTIONS.map((modeOption) => {
-              const selected = activeEditorMode === modeOption.value;
-              return (
-                <button
-                  key={modeOption.value}
-                  type="button"
-                  className={selected ? 'mode-toggle mode-toggle-active' : 'mode-toggle'}
-                  aria-pressed={selected}
-                  onClick={() => handleSelectEditorMode(modeOption.value)}
-                  title={modeOption.description}
-                >
-                  {modeOption.label}
-                </button>
-              );
-            })}
-          </div>
           <button
             type="button"
-            className="button-secondary"
-            onClick={handleOpenHistory}
-            disabled={!activeFilePath}
+            className="header-icon-btn"
+            onClick={() => setIsDarkMode((d) => !d)}
+            aria-label={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={isDarkMode ? 'Light mode' : 'Dark mode'}
           >
-            File history
-          </button>
-          <button
-            type="button"
-            className="button-secondary"
-            onClick={() => void handleExport('html')}
-            disabled={!activeFilePath || exportState.isExporting}
-          >
-            {exportState.isExporting && exportState.format === 'html' ? 'Exporting HTML...' : 'Export HTML'}
-          </button>
-          <button
-            type="button"
-            className="button-secondary"
-            onClick={() => void handleExport('pdf')}
-            disabled={!activeFilePath || exportState.isExporting}
-          >
-            {exportState.isExporting && exportState.format === 'pdf' ? 'Exporting PDF...' : 'Export PDF'}
-          </button>
-          <button type="button" className="button-secondary" onClick={() => void handleCheckForUpdates()}>
-            Check updates
-          </button>
-          <button type="button" className="button-secondary" onClick={handleOpenCollabFromWorkspace}>
-            Collaborate
-          </button>
-          <button type="button" className="button-secondary" onClick={handleOpenSettings}>
-            Theme settings
-          </button>
-          <button type="button" className="button-secondary" onClick={() => navigate('/welcome')}>
-            Back to welcome
+            {isDarkMode ? '\u2600' : '\u263E'}
           </button>
         </div>
       </header>
@@ -2631,24 +2662,77 @@ export function App() {
             isLoading={repoFilesState.isLoading}
             errorMessage={repoFilesState.errorMessage}
             onSelectFile={handleSelectFile}
+            documentStatusMap={documentStatusMap}
+            filePreviews={filePreviews}
+            onNewDocument={(projectPath?: string) => {
+              setNewDocFileName('');
+              setNewDocTargetProject(projectPath ?? null);
+              setIsNewDocDialogOpen(true);
+            }}
+            onNewProject={() => { setNewFolderName(''); setIsNewFolderDialogOpen(true); }}
+            onDeleteDocument={(filePath) => {
+              {
+                void (async () => {
+                  if (!activeRepo) return;
+                  try {
+                    // Move to trash instead of deleting
+                    const fileName = filePath.split('/').pop() ?? filePath;
+                    const trashPath = `.trash/${fileName}`;
+                    const content = await gitClient.fileRead(activeRepo.rootPath, filePath);
+                    await gitClient.fileWrite(activeRepo.rootPath, trashPath, content.contents);
+                    await gitClient.fileDelete(activeRepo.rootPath, filePath);
+                    await refreshRepoFiles(activeRepo.rootPath);
+                    if (activeFilePath === filePath) {
+                      navigate(buildWorkspacePath(activeRepo.id, null));
+                    }
+                    setLastAction(`Moved "${fileName}" to Trash`);
+                  } catch (error) {
+                    setLastAction(`Delete failed: ${summarizeError(error)}`);
+                  }
+                })();
+              }
+            }}
+            onRenameDocument={(filePath) => {
+              const name = filePath.split('/').pop()?.replace(/\.md$/i, '') ?? '';
+              setRenameTarget(filePath);
+              setRenameValue(name);
+            }}
+            onMoveDocument={(filePath) => {
+              setMoveTarget(filePath);
+              setMoveDestination('');
+            }}
+            onDuplicateDocument={(filePath) => void handleDuplicateDocument(filePath)}
+            onRestoreDocument={(trashPath) => {
+              void (async () => {
+                if (!activeRepo) return;
+                try {
+                  const fileName = trashPath.split('/').pop() ?? trashPath;
+                  const content = await gitClient.fileRead(activeRepo.rootPath, trashPath);
+                  await gitClient.fileWrite(activeRepo.rootPath, fileName, content.contents);
+                  await gitClient.fileDelete(activeRepo.rootPath, trashPath);
+                  await refreshRepoFiles(activeRepo.rootPath);
+                  setLastAction(`Restored "${fileName}"`);
+                } catch (error) {
+                  setLastAction(`Restore failed: ${summarizeError(error)}`);
+                }
+              })();
+            }}
+            onPermanentlyDelete={(trashPath) => {
+              void (async () => {
+                if (!activeRepo) return;
+                try {
+                  await gitClient.fileDelete(activeRepo.rootPath, trashPath);
+                  await refreshRepoFiles(activeRepo.rootPath);
+                  setLastAction('Permanently deleted');
+                } catch (error) {
+                  setLastAction(`Delete failed: ${summarizeError(error)}`);
+                }
+              })();
+            }}
           />
         ) : null}
 
         <section className="workspace-main">
-          <BranchSwitcher
-            branches={branchPanelState.branches}
-            isLoading={branchPanelState.isLoading}
-            errorMessage={branchPanelState.errorMessage}
-            isPushing={branchPanelState.isPushing}
-            isPulling={branchPanelState.isPulling}
-            draftBranchName={branchPanelState.draftBranchName}
-            onDraftBranchNameChange={handleBranchDraftChange}
-            onCreateBranch={handleCreateBranch}
-            onSwitchBranch={handleSwitchBranch}
-            onRefreshBranches={() => void refreshBranches(activeRepo.rootPath)}
-            onPush={() => void handlePush()}
-            onPull={() => void handlePull()}
-          />
           <TabBar
             tabs={workspaceTabs}
             onSelect={handleSelectTab}
@@ -2665,20 +2749,136 @@ export function App() {
               ) : null}
             </section>
           ) : null}
-          <EditorPane
-            filePath={activeFilePath}
-            markdown={activeTab?.markdown ?? ''}
-            mode={activeEditorMode}
-            isLoading={Boolean(activeFilePath) && (activeTab?.isLoading ?? true)}
-            isSaving={activeTab?.isSaving ?? false}
-            errorMessage={activeTab?.errorMessage ?? null}
-            viewState={activeTab?.viewState ?? null}
-            onMarkdownChange={handleEditorMarkdownChange}
-            onViewStateChange={handleEditorViewStateChange}
-            onSave={handleSave}
-            onImageFileInsert={handleImageFileInsert}
-          />
+          <div className="editor-area">
+            <EditorPane
+              filePath={activeFilePath}
+              markdown={activeTab?.markdown ?? ''}
+              mode={activeEditorMode}
+              isLoading={Boolean(activeFilePath) && (activeTab?.isLoading ?? true)}
+              isSaving={activeTab?.isSaving ?? false}
+              errorMessage={activeTab?.errorMessage ?? null}
+              viewState={activeTab?.viewState ?? null}
+              onMarkdownChange={handleEditorMarkdownChange}
+              onViewStateChange={handleEditorViewStateChange}
+              onSave={handleSave}
+              onImageFileInsert={handleImageFileInsert}
+              sidePanel={activeFilePath ? (
+                <>
+                  <TableOfContents markdown={activeTab?.markdown ?? ''} />
+                  <PrdScorePanel markdown={activeTab?.markdown ?? ''} />
+                </>
+              ) : undefined}
+            />
+            {activeFilePath && (
+              <PrdScoreMargin
+                markdown={activeTab?.markdown ?? ''}
+                onPublish={handleToggleDrawer}
+                onCollaborate={() => {
+                  if (!activeRepo || !activeFilePath) return;
+                  const roomId = `${activeRepo.id}:${activeFilePath}`;
+                  navigate(`/collab/${encodeURIComponent(roomId)}`);
+                }}
+                onExportPdf={() => void handleExport('pdf')}
+              />
+            )}
+          </div>
         </section>
+
+        {isDrawerOpen && (
+          <aside className="publish-drawer" aria-label="Publish">
+            <header className="drawer-header">
+              <h2 className="drawer-title">Publish</h2>
+              <button type="button" className="wlc-btn-ghost" onClick={() => setIsDrawerOpen(false)} aria-label="Close">
+                &times;
+              </button>
+            </header>
+
+            <div className="drawer-body">
+              <section className="drawer-section">
+                <h3 className="drawer-section-title">Target repository</h3>
+                {publishConfig ? (
+                  <p className="drawer-value">{publishConfig.targetRepoPath}</p>
+                ) : (
+                  <p className="drawer-hint">No target configured</p>
+                )}
+                <div className="drawer-field">
+                  <input
+                    className="wlc-input"
+                    type="text"
+                    value={publishSettingsPath}
+                    onChange={(e) => setPublishSettingsPath(e.target.value)}
+                    placeholder="/path/to/target-repo"
+                    onKeyDown={(e) => { if (e.key === 'Enter' && publishSettingsPath.trim()) void handleSavePublishSettings(); }}
+                  />
+                  <button
+                    type="button"
+                    className="wlc-btn-ghost"
+                    onClick={() => void handleSavePublishSettings()}
+                    disabled={!publishSettingsPath.trim()}
+                  >
+                    Save
+                  </button>
+                </div>
+              </section>
+
+              {activeFilePath && (
+                <section className="drawer-section">
+                  <h3 className="drawer-section-title">Status</h3>
+                  <div className="drawer-status-selector">
+                    {DOCUMENT_STATUS_OPTIONS.map((opt) => {
+                      const currentStatus = documentStatusMap[activeFilePath] ?? 'draft';
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          className={`drawer-status-btn${currentStatus === opt.value ? ' drawer-status-btn-active' : ''}`}
+                          onClick={() => handleSetDocumentStatus(activeFilePath, opt.value)}
+                        >
+                          <span className="status-dot" style={{ background: opt.cssColor }} />
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {activeFilePath && publishConfig && (
+                <section className="drawer-section">
+                  <h3 className="drawer-section-title">Publish to repository</h3>
+                  <p className="drawer-file-name">{activeFilePath}</p>
+                  {publishStatus[activeFilePath] && (
+                    <p className="drawer-published-at">
+                      Last published {new Date(publishStatus[activeFilePath].publishedAt).toLocaleDateString()}
+                    </p>
+                  )}
+                  <div className="drawer-field">
+                    <input
+                      className="wlc-input"
+                      type="text"
+                      value={publishCommitMessage}
+                      onChange={(e) => setPublishCommitMessage(e.target.value)}
+                      placeholder="Purpose of this document..."
+                      onKeyDown={(e) => { if (e.key === 'Enter' && publishCommitMessage.trim()) void handleConfirmPublish(); }}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="wlc-btn-primary drawer-publish-btn"
+                    onClick={() => void handleConfirmPublish()}
+                    disabled={isPublishing || !publishCommitMessage.trim()}
+                  >
+                    {isPublishing ? 'Publishing...' : 'Publish'}
+                  </button>
+                </section>
+              )}
+
+              {!activeFilePath && publishConfig && (
+                <p className="drawer-hint">Select a document to publish.</p>
+              )}
+            </div>
+          </aside>
+        )}
       </div>
 
       <StatusBar
@@ -2721,6 +2921,125 @@ export function App() {
           </div>
         </section>
       ) : null}
+
+      {isNewDocDialogOpen && (
+        <div className="dialog-overlay">
+          <section className="dialog-surface" role="dialog" aria-modal="true" aria-label="New document">
+            <h2>{newDocTargetProject ? `New document in ${newDocTargetProject.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}` : 'New document'}</h2>
+            <label className="wlc-label" htmlFor="new-doc-name">File name</label>
+            <input
+              id="new-doc-name"
+              className="wlc-input"
+              type="text"
+              value={newDocFileName}
+              onChange={(e) => setNewDocFileName(e.target.value)}
+              placeholder="my-document.md"
+              autoFocus
+              onKeyDown={(e) => { if (e.key === 'Enter' && newDocFileName.trim()) void handleNewDocument(); }}
+            />
+            <div className="dialog-actions">
+              <button
+                type="button"
+                className="wlc-btn-primary"
+                onClick={() => void handleNewDocument()}
+                disabled={!newDocFileName.trim()}
+              >
+                Create
+              </button>
+              <button type="button" className="wlc-btn-ghost" onClick={() => setIsNewDocDialogOpen(false)}>
+                Cancel
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {isNewFolderDialogOpen && (
+        <div className="dialog-overlay">
+          <section className="dialog-surface" role="dialog" aria-modal="true" aria-label="New project">
+            <h2>New project</h2>
+            <label className="wlc-label" htmlFor="new-folder-name">Project name</label>
+            <input
+              id="new-folder-name"
+              className="wlc-input"
+              type="text"
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              placeholder="e.g., Mobile App"
+              autoFocus
+              onKeyDown={(e) => { if (e.key === 'Enter' && newFolderName.trim()) void handleNewProject(); }}
+            />
+            <div className="dialog-actions">
+              <button
+                type="button"
+                className="wlc-btn-primary"
+                onClick={() => void handleNewProject()}
+                disabled={!newFolderName.trim()}
+              >
+                Create
+              </button>
+              <button type="button" className="wlc-btn-ghost" onClick={() => setIsNewFolderDialogOpen(false)}>
+                Cancel
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {renameTarget && (
+        <div className="dialog-overlay">
+          <section className="dialog-surface" role="dialog" aria-modal="true" aria-label="Rename document">
+            <h2>Rename document</h2>
+            <label className="wlc-label" htmlFor="rename-doc">New name</label>
+            <input
+              id="rename-doc"
+              className="wlc-input"
+              type="text"
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              autoFocus
+              onKeyDown={(e) => { if (e.key === 'Enter' && renameValue.trim()) void handleRenameDocument(); }}
+            />
+            <div className="dialog-actions">
+              <button type="button" className="wlc-btn-primary" onClick={() => void handleRenameDocument()} disabled={!renameValue.trim()}>
+                Rename
+              </button>
+              <button type="button" className="wlc-btn-ghost" onClick={() => setRenameTarget(null)}>
+                Cancel
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {moveTarget && (
+        <div className="dialog-overlay">
+          <section className="dialog-surface" role="dialog" aria-modal="true" aria-label="Move document">
+            <h2>Move document</h2>
+            <p className="dialog-file-name">{moveTarget.split('/').pop()}</p>
+            <label className="wlc-label" htmlFor="move-dest">Move to project</label>
+            <input
+              id="move-dest"
+              className="wlc-input"
+              type="text"
+              value={moveDestination}
+              onChange={(e) => setMoveDestination(e.target.value)}
+              placeholder="Project name (or leave empty for root)"
+              autoFocus
+              onKeyDown={(e) => { if (e.key === 'Enter') void handleMoveDocument(); }}
+            />
+            <div className="dialog-actions">
+              <button type="button" className="wlc-btn-primary" onClick={() => void handleMoveDocument()}>
+                Move
+              </button>
+              <button type="button" className="wlc-btn-ghost" onClick={() => setMoveTarget(null)}>
+                Cancel
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
     </main>
   );
 }

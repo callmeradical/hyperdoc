@@ -107,6 +107,7 @@ export interface GitClient {
   repoInit(path: string): Promise<RepoInfo>;
   repoClone(remoteUrl: string, destinationPath: string): Promise<RepoInfo>;
   repoFiles(repoPath: string): Promise<string[]>;
+  fileDelete(repoPath: string, filePath: string): Promise<void>;
   fileRead(repoPath: string, filePath: string): Promise<FileReadResponse>;
   fileWrite(
     repoPath: string,
@@ -402,6 +403,13 @@ function createTauriClient(): GitClient {
 
     async repoFiles(repoPath) {
       return invokeCommand<string[]>('repo_files', { repoPath });
+    },
+
+    async fileDelete(repoPath, filePath) {
+      await invokeCommand<void>('file_delete', {
+        repoPath,
+        filePath: normalizeRelativePath(filePath)
+      });
     },
 
     async fileRead(repoPath, filePath) {
@@ -794,6 +802,21 @@ function createMockClient(): GitClient {
       return Object.keys(repo.files)
         .filter((path) => path.toLowerCase().endsWith('.md'))
         .sort();
+    },
+
+    async fileDelete(repoPath, filePath) {
+      const repo = requireRepo(repoPath);
+      const normalized = normalizeRelativePath(filePath);
+      const nextFiles = { ...repo.files };
+      delete nextFiles[normalized];
+      const dirtySet = new Set(repo.dirtyFiles);
+      dirtySet.add(normalized);
+
+      updateRepo(repoPath, {
+        ...repo,
+        files: nextFiles,
+        dirtyFiles: [...dirtySet]
+      });
     },
 
     async fileRead(repoPath, filePath) {

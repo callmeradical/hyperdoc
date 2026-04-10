@@ -5,8 +5,9 @@
   "identifier": "com.hyperdoc.app",
   "build": {
     "beforeDevCommand": "npm run dev:app",
+    "devUrl": "http://localhost:5173",
     "beforeBuildCommand": "npm run build",
-    "frontendDist": "../../app-shell"
+    "frontendDist": "../../app-shell/dist"
   },
   "app": {
     "windows": [

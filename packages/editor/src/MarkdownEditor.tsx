@@ -11,6 +11,7 @@ import {
 } from 'react';
 import type { AnyExtension, Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
+import { Slice, Fragment } from '@tiptap/pm/model';
 import { CellSelection, moveTableColumn, selectedRect } from '@tiptap/pm/tables';
 import { EditorContent, useEditor } from '@tiptap/react';
 import {
@@ -661,15 +662,46 @@ export function MarkdownEditor({
       captureVisualViewState(editorInstance);
     },
     editorProps: {
-      handlePaste: (_view, event) => {
+      handlePaste: (view, event) => {
+        // Handle image file paste
         const files = collectClipboardFiles(event);
-        if (files.length === 0 || !onImageFileInsertRef.current) {
-          return false;
+        if (files.length > 0 && onImageFileInsertRef.current) {
+          event.preventDefault();
+          void processImageFileInsertion(files, 'paste');
+          return true;
         }
 
-        event.preventDefault();
-        void processImageFileInsertion(files, 'paste');
-        return true;
+        // Handle markdown text paste
+        const text = event.clipboardData?.getData('text/plain') ?? '';
+        const hasHtml = (event.clipboardData?.getData('text/html') ?? '').length > 0;
+
+        // Only parse as markdown if there's no HTML (to avoid double-processing
+        // rich paste from other apps) and the text looks like it contains markdown
+        if (text && !hasHtml && /[#*_\-[\]`>|]/.test(text)) {
+          const parsed = markdownToEditorState(text);
+          if (!parsed.isSourceFallback && parsed.content.content) {
+            event.preventDefault();
+            const { schema } = view.state;
+            const doc = schema.nodeFromJSON(parsed.content);
+            const slice = new Slice(
+              Fragment.from(doc.content),
+              0,
+              0
+            );
+            const tr = view.state.tr.replaceSelection(slice);
+            view.dispatch(tr);
+            return true;
+          }
+        }
+
+        return false;
+      },
+      handleKeyDown: (_view, event) => {
+        // Prevent Cmd+A from selecting the entire page — scope to editor only
+        if ((event.metaKey || event.ctrlKey) && event.key === 'a') {
+          event.stopPropagation();
+        }
+        return false;
       },
       handleDrop: (view, event) => {
         const files = Array.from(event.dataTransfer?.files ?? []);

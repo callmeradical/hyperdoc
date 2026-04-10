@@ -1,3 +1,4 @@
+import { type ReactNode } from 'react';
 import {
   MarkdownEditor,
   type MarkdownEditorMode,
@@ -20,6 +21,7 @@ export interface EditorPaneProps {
   onImageFileInsert(
     request: MarkdownImageFileInsertRequest
   ): Promise<MarkdownImageFileInsertResult>;
+  sidePanel?: ReactNode;
 }
 
 export function EditorPane({
@@ -33,7 +35,8 @@ export function EditorPane({
   onMarkdownChange,
   onViewStateChange,
   onSave,
-  onImageFileInsert
+  onImageFileInsert,
+  sidePanel
 }: EditorPaneProps) {
   if (isLoading) {
     return <section className="editor-pane"><p className="panel-state">Loading file...</p></section>;
@@ -50,18 +53,13 @@ export function EditorPane({
   if (!filePath) {
     return (
       <section className="editor-pane">
-        <p className="panel-state">Select a markdown file from the sidebar to begin.</p>
+        <p className="panel-state">Select a document to start writing.</p>
       </section>
     );
   }
 
   return (
     <section className="editor-pane">
-      <header className="panel-header">
-        <h2>{filePath}</h2>
-        {isSaving ? <span className="saving-indicator">Saving...</span> : null}
-      </header>
-
       <MarkdownEditor
         documentKey={filePath}
         markdown={markdown}
@@ -73,6 +71,7 @@ export function EditorPane({
         onSave={onSave}
         onImageFileInsert={onImageFileInsert}
       />
+      {sidePanel}
     </section>
   );
 }
