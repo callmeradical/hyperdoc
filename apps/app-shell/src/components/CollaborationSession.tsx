@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCursor from '@tiptap/extension-collaboration-cursor';
-import { MarkdownEditor, createCoreMarkdownExtensions } from '@hyperdoc/editor';
+import { MarkdownEditor, createCoreMarkdownExtensions } from '@rorschach/editor';
 import {
   createCollaborationRuntime,
   resolveCollabEndpoint,
   type CollaborationConnectionState,
   type CollaborationRuntime,
   type CollaborationRuntimeSnapshot
-} from '@hyperdoc/sync';
+} from '@rorschach/sync';
 import { gitClient } from '../gitClient';
 
 const DEFAULT_AUTO_COMMIT_CONFIG = {
@@ -70,7 +70,7 @@ function readCollaboratorIdentity(): CollaboratorIdentity {
     };
   }
 
-  const storageKey = 'hyperdoc.collab.identity.v1';
+  const storageKey = 'rorschach.collab.identity.v1';
 
   try {
     const raw = window.localStorage.getItem(storageKey);
@@ -145,7 +145,7 @@ export function CollaborationSession({ roomId, collabEndpoint, onBackToWelcome }
   );
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [lastAction, setLastAction] = useState<string | null>(null);
-  const [repoPath, setRepoPath] = useState('/demo/hyperdoc');
+  const [repoPath, setRepoPath] = useState('/demo/rorschach');
   const [filePath, setFilePath] = useState(`collab/${roomId}.md`);
   const [isSaving, setIsSaving] = useState(false);
 

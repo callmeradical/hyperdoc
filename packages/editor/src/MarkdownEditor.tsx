@@ -18,7 +18,7 @@ import {
   findEmojiAutocompleteMatch,
   searchEmojiShortcodes,
   type EmojiDefinition
-} from '@hyperdoc/plugin-emoji';
+} from '@rorschach/plugin-emoji';
 import {
   detectEditorPlatform,
   dispatchEditorShortcut,
@@ -299,7 +299,7 @@ function centerActiveBlock(editor: Editor): void {
     return;
   }
 
-  const scrollContainer = activeBlock.closest('.hyperdoc-editor-scroll-container');
+  const scrollContainer = activeBlock.closest('.rorschach-editor-scroll-container');
   if (!(scrollContainer instanceof HTMLElement)) {
     return;
   }
@@ -719,7 +719,7 @@ export function MarkdownEditor({
         return true;
       },
       attributes: {
-        class: 'hyperdoc-editor-content',
+        class: 'rorschach-editor-content',
         'aria-label': 'Markdown editor',
         spellcheck: 'true',
         autocorrect: 'on',
@@ -1124,16 +1124,6 @@ export function MarkdownEditor({
     [editor]
   );
 
-  const handleToggleEmojiPicker = useCallback(() => {
-    setEmojiPickerOpen((currentOpenState) => {
-      const nextOpenState = !currentOpenState;
-      if (!nextOpenState) {
-        setEmojiPickerQuery('');
-      }
-      return nextOpenState;
-    });
-  }, []);
-
   const handleInsertEmojiFromPicker = useCallback(
     (suggestion: EmojiDefinition) => {
       if (!editor) {
@@ -1199,19 +1189,19 @@ export function MarkdownEditor({
 
   const toolbarCommands = getToolbarCommands();
   const tableControlsVisible = Boolean(editor && getSelectedTableRect(editor));
-  const shellClassName = `hyperdoc-editor-shell hyperdoc-editor-shell-mode-${mode}`;
+  const shellClassName = `rorschach-editor-shell rorschach-editor-shell-mode-${mode}`;
 
   if (mode === 'source') {
     return (
       <section className={shellClassName}>
-        <div className="hyperdoc-editor-source-actions">
-          <button type="button" className="hyperdoc-editor-tool" onClick={() => onSave(sourceMarkdown)}>
+        <div className="rorschach-editor-source-actions">
+          <button type="button" className="rorschach-editor-tool" onClick={() => onSave(sourceMarkdown)}>
             {saveLabel}
           </button>
         </div>
         <textarea
           ref={sourceTextareaRef}
-          className="hyperdoc-editor-source"
+          className="rorschach-editor-source"
           value={sourceMarkdown}
           onChange={handleSourceChange}
           onSelect={handleSourceSelectionUpdate}
@@ -1226,12 +1216,12 @@ export function MarkdownEditor({
 
   return (
     <section className={shellClassName}>
-      <nav className="hyperdoc-editor-toolbar" aria-label="Editor toolbar">
+      <nav className="rorschach-editor-toolbar" aria-label="Editor toolbar">
         {toolbarCommands.map((command) => {
           const commandLabel = command.id === 'save' ? saveLabel : command.label;
           const commandActive = editor ? isCommandActive(editor, command.id) : false;
           const commandDisabled = !editor || !isCommandEnabled(editor, command.id);
-          const className = `hyperdoc-editor-tool${command.toggles && commandActive ? ' hyperdoc-editor-tool-active' : ''}`;
+          const className = `rorschach-editor-tool${command.toggles && commandActive ? ' rorschach-editor-tool-active' : ''}`;
 
           return (
             <button
@@ -1251,7 +1241,7 @@ export function MarkdownEditor({
       </nav>
 
       {tableControlsVisible ? (
-        <section className="hyperdoc-table-controls" aria-label="Table editing controls">
+        <section className="rorschach-table-controls" aria-label="Table editing controls">
           {tableActionDefinitions.map((action) => {
             const enabled = editor ? isTableActionEnabled(editor, action.id) : false;
             const title = action.shortcutHint ? `${action.label} (${action.shortcutHint})` : action.label;
@@ -1260,7 +1250,7 @@ export function MarkdownEditor({
               <button
                 key={action.id}
                 type="button"
-                className="hyperdoc-editor-tool hyperdoc-table-tool"
+                className="rorschach-editor-tool rorschach-table-tool"
                 title={title}
                 disabled={!enabled}
                 onMouseDown={(event) => {
@@ -1276,30 +1266,30 @@ export function MarkdownEditor({
       ) : null}
 
       {emojiPickerOpen ? (
-        <section className="hyperdoc-emoji-picker" aria-label="Emoji picker">
-          <label className="hyperdoc-emoji-picker-search" htmlFor="hyperdoc-emoji-picker-search">
+        <section className="rorschach-emoji-picker" aria-label="Emoji picker">
+          <label className="rorschach-emoji-picker-search" htmlFor="rorschach-emoji-picker-search">
             Search emoji
           </label>
           <input
-            id="hyperdoc-emoji-picker-search"
+            id="rorschach-emoji-picker-search"
             type="text"
             value={emojiPickerQuery}
             onChange={(event) => setEmojiPickerQuery(event.target.value)}
             placeholder="Type shortcode (for example rocket)"
           />
-          <div className="hyperdoc-emoji-picker-list" role="listbox" aria-label="Emoji picker results">
+          <div className="rorschach-emoji-picker-list" role="listbox" aria-label="Emoji picker results">
             {pickerSuggestions.length > 0 ? (
               pickerSuggestions.map((suggestion) => (
                 <button
                   key={suggestion.shortcode}
                   type="button"
-                  className="hyperdoc-emoji-picker-item"
+                  className="rorschach-emoji-picker-item"
                   onClick={() => handleInsertEmojiFromPicker(suggestion)}
                 >
-                  <span className="hyperdoc-emoji-picker-glyph" aria-hidden="true">
+                  <span className="rorschach-emoji-picker-glyph" aria-hidden="true">
                     {suggestion.emoji}
                   </span>
-                  <span className="hyperdoc-emoji-picker-shortcode">:{suggestion.shortcode}:</span>
+                  <span className="rorschach-emoji-picker-shortcode">:{suggestion.shortcode}:</span>
                 </button>
               ))
             ) : (
@@ -1310,12 +1300,12 @@ export function MarkdownEditor({
       ) : null}
 
       {emojiAutocomplete ? (
-        <section className="hyperdoc-emoji-autocomplete" role="listbox" aria-label="Emoji autocomplete suggestions">
+        <section className="rorschach-emoji-autocomplete" role="listbox" aria-label="Emoji autocomplete suggestions">
           {emojiAutocomplete.suggestions.map((suggestion, index) => {
             const active = index === emojiAutocomplete.activeIndex;
             const className = active
-              ? 'hyperdoc-emoji-autocomplete-item hyperdoc-emoji-autocomplete-item-active'
-              : 'hyperdoc-emoji-autocomplete-item';
+              ? 'rorschach-emoji-autocomplete-item rorschach-emoji-autocomplete-item-active'
+              : 'rorschach-emoji-autocomplete-item';
 
             return (
               <button
@@ -1329,10 +1319,10 @@ export function MarkdownEditor({
                   insertEmojiFromAutocomplete(index);
                 }}
               >
-                <span className="hyperdoc-emoji-picker-glyph" aria-hidden="true">
+                <span className="rorschach-emoji-picker-glyph" aria-hidden="true">
                   {suggestion.emoji}
                 </span>
-                <span className="hyperdoc-emoji-picker-shortcode">:{suggestion.shortcode}:</span>
+                <span className="rorschach-emoji-picker-shortcode">:{suggestion.shortcode}:</span>
               </button>
             );
           })}
@@ -1340,12 +1330,12 @@ export function MarkdownEditor({
       ) : null}
 
       {warningMessage ? (
-        <p className="panel-state hyperdoc-editor-warning" role="status">
+        <p className="panel-state rorschach-editor-warning" role="status">
           {warningMessage}
         </p>
       ) : null}
 
-      <div ref={scrollContainerRef} className="hyperdoc-editor-scroll-container">
+      <div ref={scrollContainerRef} className="rorschach-editor-scroll-container">
         <EditorContent editor={editor} />
       </div>
     </section>

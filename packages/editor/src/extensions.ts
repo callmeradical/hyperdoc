@@ -13,17 +13,20 @@ export interface CoreMarkdownExtensionOptions {
 }
 
 export function createCoreMarkdownExtensions(
-  options: CoreMarkdownExtensionOptions = {}
+  options: CoreMarkdownExtensionOptions = {},
+  pluginExtensions: AnyExtension[] = firstPartyPluginExtensions
 ): AnyExtension[] {
   const { history = true } = options;
-  const starterKitConfiguration = history
-    ? {
-        codeBlock: false as const
-      }
-    : {
-        codeBlock: false as const,
-        history: false as const
-      };
+
+  // If a plugin provides a codeBlock replacement, disable StarterKit's default
+  const hasCodeBlockPlugin = pluginExtensions.some(
+    (ext) => 'name' in ext && (ext as { name: string }).name === 'codeBlock'
+  );
+
+  const starterKitConfiguration = {
+    ...(hasCodeBlockPlugin ? { codeBlock: false as const } : {}),
+    ...(!history ? { history: false as const } : {}),
+  };
 
   return [
     StarterKit.configure(starterKitConfiguration),
@@ -39,7 +42,7 @@ export function createCoreMarkdownExtensions(
     TableRow,
     TableHeader,
     TableCell,
-    ...firstPartyPluginExtensions
+    ...pluginExtensions
   ];
 }
 

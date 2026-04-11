@@ -19,10 +19,10 @@ function createMathEditor(content: string): Editor {
 describe('plugin-math node views', () => {
   it('shows a non-destructive inline error state for invalid LaTeX', () => {
     const editor = createMathEditor(
-      '<p><span data-hyperdoc-math-inline="true" data-latex="\\\\sqrt{"></span></p>'
+      '<p><span data-rorschach-math-inline="true" data-latex="\\\\sqrt{"></span></p>'
     );
 
-    const errorNode = editor.view.dom.querySelector('.hyperdoc-math-error');
+    const errorNode = editor.view.dom.querySelector('.rorschach-math-error');
     expect(errorNode).toBeTruthy();
     expect(errorNode?.textContent ?? '').toContain('Invalid LaTeX');
     expect(errorNode?.textContent ?? '').toContain('\\sqrt{');
@@ -32,10 +32,10 @@ describe('plugin-math node views', () => {
 
   it('shows a non-destructive block error state for invalid LaTeX', () => {
     const editor = createMathEditor(
-      '<div data-hyperdoc-math-block="true" data-latex="\\\\frac{"></div>'
+      '<div data-rorschach-math-block="true" data-latex="\\\\frac{"></div>'
     );
 
-    const errorNode = editor.view.dom.querySelector('.hyperdoc-math-node-block.hyperdoc-math-error');
+    const errorNode = editor.view.dom.querySelector('.rorschach-math-node-block.rorschach-math-error');
     expect(errorNode).toBeTruthy();
     expect(errorNode?.textContent ?? '').toContain('Invalid LaTeX');
     expect(errorNode?.textContent ?? '').toContain('\\frac{');

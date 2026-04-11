@@ -10,6 +10,9 @@ target/
 # Agent logs
 .ralph/
 
+# Stale test repos inside src-tauri
+apps/desktop/src-tauri/~/
+
 # Secrets / credentials
 .env
 .env.*
@@ -26,3 +29,12 @@ target/
 *.dmg
 *.msi
 *.app
+.todos/
+.sidecar/
+.sidecar-agent
+.sidecar-task
+.sidecar-pr
+.sidecar-start.sh
+.sidecar-base
+.td-root
+graphify-out/

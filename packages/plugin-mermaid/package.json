@@ -1,10 +1,10 @@
 {
-  "name": "@hyperdoc/plugin-mermaid",
+  "name": "@rorschach/plugin-mermaid",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@hyperdoc/plugin-host": "file:../plugin-host",
+    "@rorschach/plugin-host": "file:../plugin-host",
     "@tiptap/core": "^2.26.3",
     "markdown-it": "^14.1.0",
     "mermaid": "^11.12.0",

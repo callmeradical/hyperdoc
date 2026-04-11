@@ -1,5 +1,5 @@
 import { Extension, InputRule } from '@tiptap/core';
-import type { HyperdocPlugin } from '@hyperdoc/plugin-host';
+import type { RorschachPlugin } from '@rorschach/plugin-host';
 
 export interface EmojiDefinition {
   shortcode: string;
@@ -151,10 +151,11 @@ export const EmojiShortcode = Extension.create({
   }
 });
 
-export function createEmojiPlugin(): HyperdocPlugin {
+export function createEmojiPlugin(): RorschachPlugin {
   return {
     name: 'plugin-emoji',
     version: '0.1.0',
-    extensions: [EmojiShortcode]
+    description: 'Emoji autocomplete and :shortcode: syntax',
+    extensions: [EmojiShortcode],
   };
 }

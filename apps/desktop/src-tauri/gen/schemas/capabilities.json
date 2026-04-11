@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Default desktop capability set for Hyperdoc scaffold","local":true,"windows":["main"],"permissions":["core:default"]}}
+{"default":{"identifier":"default","description":"Default desktop capability set for rorschach.md scaffold","local":true,"windows":["main"],"permissions":["core:default"]}}

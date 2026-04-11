@@ -1,5 +1,5 @@
 use git2::Repository;
-use hyperdoc_desktop_lib::git_layer::{
+use rorschach_md_lib::git_layer::{
     file_write, file_write_bytes, repo_branch_create, repo_branch_list, repo_branch_switch,
     repo_clone, repo_commit, repo_file_diff, repo_file_log, repo_files, repo_init, repo_log,
     repo_open, repo_pull, repo_push, repo_status, AutoCommitConfig, AutoCommitManager,
@@ -148,7 +148,7 @@ fn status_commit_and_log_cover_basic_responses() {
     let write_response = file_write(
         &repo_path,
         "README.md",
-        "# Hyperdoc\n",
+        "# rorschach.md\n",
         Some(disabled_auto_commit()),
         &manager,
     )
@@ -254,7 +254,7 @@ fn save_debounce_creates_exactly_one_auto_commit_with_latest_content() {
         &repo_path,
         &manager,
         "README.md",
-        "# Hyperdoc\n\nInitial\n",
+        "# rorschach.md\n\nInitial\n",
         "Initial README",
     );
 
@@ -263,7 +263,7 @@ fn save_debounce_creates_exactly_one_auto_commit_with_latest_content() {
     let first_save = file_write(
         &repo_path,
         "README.md",
-        "# Hyperdoc\n\nFirst edit\n",
+        "# rorschach.md\n\nFirst edit\n",
         Some(enabled_auto_commit("Auto-save {{file_path}}", 160)),
         &manager,
     )
@@ -279,7 +279,7 @@ fn save_debounce_creates_exactly_one_auto_commit_with_latest_content() {
     let second_save = file_write(
         &repo_path,
         "README.md",
-        "# Hyperdoc\n\nSecond edit\n",
+        "# rorschach.md\n\nSecond edit\n",
         Some(enabled_auto_commit("Auto-save {{file_path}}", 160)),
         &manager,
     )
@@ -297,7 +297,7 @@ fn save_debounce_creates_exactly_one_auto_commit_with_latest_content() {
     assert_eq!(log_entries[0].message, "Auto-save README.md");
     assert_eq!(
         head_file_contents(&repo_path, "README.md"),
-        "# Hyperdoc\n\nSecond edit\n"
+        "# rorschach.md\n\nSecond edit\n"
     );
 }
 
@@ -309,7 +309,7 @@ fn auto_commit_blocks_when_merge_conflict_markers_are_present() {
         &repo_path,
         &manager,
         "README.md",
-        "# Hyperdoc\n\nResolved\n",
+        "# rorschach.md\n\nResolved\n",
         "Initial README",
     );
 
@@ -350,7 +350,7 @@ fn auto_commit_blocks_when_head_is_detached() {
         &repo_path,
         &manager,
         "README.md",
-        "# Hyperdoc\n\nBaseline\n",
+        "# rorschach.md\n\nBaseline\n",
         "Initial README",
     );
 
@@ -368,7 +368,7 @@ fn auto_commit_blocks_when_head_is_detached() {
     let response = file_write(
         &repo_path,
         "README.md",
-        "# Hyperdoc\n\nDetached edit\n",
+        "# rorschach.md\n\nDetached edit\n",
         Some(enabled_auto_commit("Auto-save {{file_path}}", 100)),
         &manager,
     )

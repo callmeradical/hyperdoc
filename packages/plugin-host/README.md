@@ -1,6 +1,6 @@
-# @hyperdoc/plugin-host
+# @rorschach/plugin-host
 
-`@hyperdoc/plugin-host` provides the editor plugin registry and lifecycle APIs.
+`@rorschach/plugin-host` provides the editor plugin registry and lifecycle APIs.
 
 ## Lifecycle API
 
@@ -13,7 +13,7 @@
 
 ## Plugin Contract
 
-Plugins implement `HyperdocPlugin` with required metadata:
+Plugins implement `RorschachPlugin` with required metadata:
 
 - `name` (required)
 - `version` (required)

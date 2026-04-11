@@ -26,7 +26,7 @@ describe('plugin-mermaid', () => {
 
     const rendered = parser.render(['```mermaid', 'flowchart LR', 'A-->B', '```'].join('\n'));
 
-    expect(rendered).toContain('data-hyperdoc-mermaid="true"');
+    expect(rendered).toContain('data-rorschach-mermaid="true"');
     expect(rendered).toContain('data-mermaid-source="flowchart%20LR%0AA--%3EB"');
   });
 
@@ -35,7 +35,7 @@ describe('plugin-mermaid', () => {
     installMermaidTurndownRules(serializer);
 
     const markdown = serializer.turndown(
-      '<div data-hyperdoc-mermaid="true" data-mermaid-source="flowchart%20LR%0AA--%3EB">```mermaid\nflowchart LR\nA--&gt;B\n```</div>'
+      '<div data-rorschach-mermaid="true" data-mermaid-source="flowchart%20LR%0AA--%3EB">```mermaid\nflowchart LR\nA--&gt;B\n```</div>'
     );
 
     expect(markdown).toContain('```mermaid');

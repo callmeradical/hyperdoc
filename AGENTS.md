@@ -1,5 +1,10 @@
 # Agent Ops Notes
 
+## MANDATORY: Use td for Task Management
+
+You must run td usage --new-session at conversation start (or after /clear) to see current work.
+Use td usage -q for subsequent reads.
+
 ## Build/Test Commands
 
 Run from repo root:
@@ -31,10 +36,10 @@ cargo tauri build --config apps/desktop/src-tauri/tauri.conf.json --bundles msi,
 
 ## Dev Startup
 
-`npm run dev` requires `HYPERDOC_COLLAB_URL`.
+`npm run dev` requires `RORSCHACH_COLLAB_URL`.
 
 Example:
 
 ```bash
-HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev
+RORSCHACH_COLLAB_URL=ws://127.0.0.1:1234 npm run dev
 ```

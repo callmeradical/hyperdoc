@@ -215,7 +215,7 @@ impl AutoCommitManager {
                 run_auto_commit(&repo_path_owned, &file_path_owned, &message_template)
             {
                 eprintln!(
-                    "Hyperdoc auto-commit failed for {repo_path_owned}:{file_path_owned}: {error}"
+                    "rorschach.md auto-commit failed for {repo_path_owned}:{file_path_owned}: {error}"
                 );
             }
 
@@ -518,7 +518,7 @@ pub fn repo_pull(repo_path: &str) -> Result<RepoPullResponse, String> {
             .find_reference(&local_reference_name)
             .map_err(stringify_error)?;
         local_reference
-            .set_target(fetch_commit.id(), "Hyperdoc pull: fast-forward")
+            .set_target(fetch_commit.id(), "rorschach.md pull: fast-forward")
             .map_err(stringify_error)?;
         repo.set_head(&local_reference_name)
             .map_err(stringify_error)?;
@@ -536,7 +536,7 @@ pub fn repo_pull(repo_path: &str) -> Result<RepoPullResponse, String> {
         status: RepoPullStatus::ManualMergeRequired,
         branch: branch_name,
         message: String::from(
-            "Pull requires a merge commit. Reconcile manually in a local git client, then continue in Hyperdoc.",
+            "Pull requires a merge commit. Reconcile manually in a local git client, then continue in rorschach.md.",
         ),
     })
 }
@@ -1197,7 +1197,7 @@ fn is_detached_head(repo: &Repository) -> Result<bool, String> {
 fn repo_signature(repo: &Repository) -> Result<Signature<'_>, String> {
     match repo.signature() {
         Ok(signature) => Ok(signature),
-        Err(_) => Signature::now("Hyperdoc", "hyperdoc@local").map_err(stringify_error),
+        Err(_) => Signature::now("rorschach.md", "rorschach@local").map_err(stringify_error),
     }
 }
 

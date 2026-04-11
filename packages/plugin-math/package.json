@@ -1,10 +1,10 @@
 {
-  "name": "@hyperdoc/plugin-math",
+  "name": "@rorschach/plugin-math",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@hyperdoc/plugin-host": "file:../plugin-host",
+    "@rorschach/plugin-host": "file:../plugin-host",
     "@tiptap/core": "^2.26.3",
     "katex": "^0.16.22",
     "markdown-it": "^14.1.0",

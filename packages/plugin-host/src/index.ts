@@ -27,46 +27,51 @@ export class PluginHostError extends Error {
   }
 }
 
-export interface HyperdocPluginCommand {
+export interface RorschachPluginCommand {
   name: string;
   description?: string;
   execute: () => boolean;
 }
 
-export interface HyperdocPluginLifecycleContext {
+export interface RorschachPluginLifecycleContext {
   pluginName: string;
-  plugins: HyperdocPlugin[];
-  activePlugins: HyperdocPlugin[];
+  plugins: RorschachPlugin[];
+  activePlugins: RorschachPlugin[];
 }
 
 /**
- * Hyperdoc plugins are intentionally editor-scoped.
+ * rorschach.md plugins are intentionally editor-scoped.
  * Allowed: TipTap extensions and editor commands.
  * Disallowed: app shell/sidebar/menu/toolbar/window mutation.
  */
-export interface HyperdocPlugin {
+export interface RorschachPlugin {
   name: string;
   version: string;
+  description?: string;
   extensions?: AnyExtension[];
-  commands?: HyperdocPluginCommand[];
-  onActivate?: (context: HyperdocPluginLifecycleContext) => void;
-  onDeactivate?: (context: HyperdocPluginLifecycleContext) => void;
+  commands?: RorschachPluginCommand[];
+  /** Install markdown-it parsing rules. Param is a MarkdownIt instance. */
+  installMarkdownParser?(parser: unknown): void;
+  /** Install Turndown serialization rules. Param is a TurndownService instance. */
+  installMarkdownSerializer?(serializer: unknown): void;
+  onActivate?: (context: RorschachPluginLifecycleContext) => void;
+  onDeactivate?: (context: RorschachPluginLifecycleContext) => void;
 }
 
 export interface PluginHost {
-  register(plugin: HyperdocPlugin): void;
-  list(): HyperdocPlugin[];
-  get(name: string): HyperdocPlugin | undefined;
+  register(plugin: RorschachPlugin): void;
+  list(): RorschachPlugin[];
+  get(name: string): RorschachPlugin | undefined;
   activate(name: string): void;
   deactivate(name: string): void;
-  listActive(): HyperdocPlugin[];
+  listActive(): RorschachPlugin[];
 }
 
 class InMemoryPluginHost implements PluginHost {
-  private plugins = new Map<string, HyperdocPlugin>();
+  private plugins = new Map<string, RorschachPlugin>();
   private activePluginNames: string[] = [];
 
-  register(plugin: HyperdocPlugin): void {
+  register(plugin: RorschachPlugin): void {
     this.validatePluginMetadata(plugin);
 
     if (this.plugins.has(plugin.name)) {
@@ -80,11 +85,11 @@ class InMemoryPluginHost implements PluginHost {
     this.plugins.set(plugin.name, plugin);
   }
 
-  list(): HyperdocPlugin[] {
+  list(): RorschachPlugin[] {
     return [...this.plugins.values()];
   }
 
-  get(name: string): HyperdocPlugin | undefined {
+  get(name: string): RorschachPlugin | undefined {
     return this.plugins.get(name);
   }
 
@@ -127,13 +132,13 @@ class InMemoryPluginHost implements PluginHost {
     );
   }
 
-  listActive(): HyperdocPlugin[] {
+  listActive(): RorschachPlugin[] {
     return this.activePluginNames.map((pluginName) =>
       this.requireRegisteredPlugin(pluginName)
     );
   }
 
-  private createLifecycleContext(pluginName: string): HyperdocPluginLifecycleContext {
+  private createLifecycleContext(pluginName: string): RorschachPluginLifecycleContext {
     return {
       pluginName,
       plugins: this.list(),
@@ -141,7 +146,7 @@ class InMemoryPluginHost implements PluginHost {
     };
   }
 
-  private validatePluginMetadata(plugin: HyperdocPlugin): void {
+  private validatePluginMetadata(plugin: RorschachPlugin): void {
     if (!plugin.name.trim()) {
       throw new PluginHostError('PLUGIN_NAME_REQUIRED', 'Plugin metadata requires a name');
     }
@@ -153,7 +158,7 @@ class InMemoryPluginHost implements PluginHost {
     }
   }
 
-  private requireRegisteredPlugin(name: string): HyperdocPlugin {
+  private requireRegisteredPlugin(name: string): RorschachPlugin {
     const plugin = this.plugins.get(name);
     if (!plugin) {
       throw new PluginHostError('PLUGIN_NOT_FOUND', `Plugin is not registered: ${name}`, {

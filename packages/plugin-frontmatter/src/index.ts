@@ -1,10 +1,10 @@
 import { Node as TiptapNode, mergeAttributes } from '@tiptap/core';
-import type { HyperdocPlugin } from '@hyperdoc/plugin-host';
+import type { RorschachPlugin } from '@rorschach/plugin-host';
 import { load as loadYaml } from 'js-yaml';
 import type TurndownService from 'turndown';
 
 const FRONTMATTER_TAG = 'div';
-const FRONTMATTER_ATTRIBUTE = 'data-hyperdoc-frontmatter';
+const FRONTMATTER_ATTRIBUTE = 'data-rorschach-frontmatter';
 const FRONTMATTER_RAW_ATTRIBUTE = 'data-frontmatter-raw';
 
 const FRONTMATTER_OPENING_DELIMITER = '---';
@@ -128,15 +128,15 @@ export function createFrontMatterHtml(raw: string): string {
 
 function createFrontMatterNodeView(raw: string): { dom: HTMLElement } {
   const dom = document.createElement('section');
-  dom.className = 'hyperdoc-frontmatter-node';
+  dom.className = 'rorschach-frontmatter-node';
   dom.setAttribute('contenteditable', 'false');
 
   const heading = document.createElement('p');
-  heading.className = 'hyperdoc-frontmatter-title';
+  heading.className = 'rorschach-frontmatter-title';
   heading.textContent = 'YAML front matter';
 
   const content = document.createElement('pre');
-  content.className = 'hyperdoc-frontmatter-content';
+  content.className = 'rorschach-frontmatter-content';
   content.textContent = raw;
 
   dom.append(heading, content);
@@ -188,7 +188,7 @@ export const FrontMatterBlock = TiptapNode.create({
 });
 
 export function installFrontMatterTurndownRules(markdownSerializer: TurndownService): void {
-  markdownSerializer.addRule('hyperdocFrontMatter', {
+  markdownSerializer.addRule('rorschachFrontMatter', {
     filter: (node) => {
       const element = node as globalThis.Node & {
         getAttribute?: (name: string) => string | null;
@@ -205,10 +205,12 @@ export function installFrontMatterTurndownRules(markdownSerializer: TurndownServ
   });
 }
 
-export function createFrontMatterPlugin(): HyperdocPlugin {
+export function createFrontMatterPlugin(): RorschachPlugin {
   return {
     name: 'plugin-frontmatter',
     version: '0.1.0',
-    extensions: [FrontMatterBlock]
+    description: 'YAML front matter parsing and display',
+    extensions: [FrontMatterBlock],
+    installMarkdownSerializer: (serializer) => installFrontMatterTurndownRules(serializer as TurndownService),
   };
 }

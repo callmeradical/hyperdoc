@@ -1,23 +1,25 @@
-import type { JSONContent } from '@tiptap/core';
+import type { AnyExtension, JSONContent } from '@tiptap/core';
 import { generateHTML, generateJSON } from '@tiptap/html';
 import MarkdownIt from 'markdown-it';
 import TurndownService from 'turndown';
+import type { RorschachPlugin } from '@rorschach/plugin-host';
 import {
   createFrontMatterHtml,
   extractDocumentFrontMatter,
   installFrontMatterTurndownRules
-} from '@hyperdoc/plugin-frontmatter';
+} from '@rorschach/plugin-frontmatter';
 import {
   collectInvalidMermaidSyntaxErrors,
   installMermaidMarkdownIt,
   installMermaidTurndownRules
-} from '@hyperdoc/plugin-mermaid';
-import { installMathMarkdownIt, installMathTurndownRules } from '@hyperdoc/plugin-math';
+} from '@rorschach/plugin-mermaid';
+import { installMathMarkdownIt, installMathTurndownRules } from '@rorschach/plugin-math';
 import { gfm } from 'turndown-plugin-gfm';
 import { coreMarkdownExtensions } from './extensions';
 
-const SOURCE_FALLBACK_LANGUAGE = 'hyperdoc-source-fallback';
+const SOURCE_FALLBACK_LANGUAGE = 'rorschach-source-fallback';
 
+// Default singleton pipeline (all plugins, backward compat)
 const markdownParser = new MarkdownIt({
   html: false,
   linkify: true,
@@ -38,6 +40,69 @@ installMathTurndownRules(markdownSerializer);
 installMermaidTurndownRules(markdownSerializer);
 installFrontMatterTurndownRules(markdownSerializer);
 markdownSerializer.use(gfm);
+
+/* ── Factory for dynamic plugin sets ── */
+
+export interface MarkdownPipeline {
+  parser: MarkdownIt;
+  serializer: TurndownService;
+  toEditorState(markdown: string, extensions: AnyExtension[]): MarkdownEditorState;
+  toMarkdown(content: JSONContent, extensions: AnyExtension[]): string;
+}
+
+export function createMarkdownPipeline(plugins: RorschachPlugin[]): MarkdownPipeline {
+  const parser = new MarkdownIt({ html: false, linkify: true, breaks: false });
+  const serializer = new TurndownService({
+    headingStyle: 'atx',
+    bulletListMarker: '-',
+    codeBlockStyle: 'fenced',
+    emDelimiter: '*',
+    strongDelimiter: '**',
+  });
+
+  for (const plugin of plugins) {
+    plugin.installMarkdownParser?.(parser);
+    plugin.installMarkdownSerializer?.(serializer);
+  }
+  serializer.use(gfm);
+
+  return {
+    parser,
+    serializer,
+    toEditorState(markdown: string, extensions: AnyExtension[]): MarkdownEditorState {
+      if (hasUnsupportedMarkdownSyntax(markdown)) {
+        return createSourceFallbackState(markdown);
+      }
+
+      const frontMatterExtraction = extractDocumentFrontMatter(markdown);
+      if (frontMatterExtraction.kind === 'invalid') {
+        return createSourceFallbackState(markdown, [frontMatterExtraction.errorMessage]);
+      }
+
+      const mermaidSyntaxErrors = collectInvalidMermaidSyntaxErrors(markdown);
+      if (mermaidSyntaxErrors.length > 0) {
+        return createSourceFallbackState(markdown, mermaidSyntaxErrors);
+      }
+
+      const bodyMarkdown = frontMatterExtraction.body;
+      const frontMatterHtml =
+        frontMatterExtraction.kind === 'valid' ? `${createFrontMatterHtml(frontMatterExtraction.raw)}\n` : '';
+
+      return {
+        isSourceFallback: false,
+        parseErrors: [],
+        content: generateJSON(`${frontMatterHtml}${parser.render(bodyMarkdown)}`, extensions),
+      };
+    },
+    toMarkdown(content: JSONContent, extensions: AnyExtension[]): string {
+      const sourceFallback = getSourceFallbackText(content);
+      if (sourceFallback !== null) return sourceFallback;
+
+      const html = sanitizeHtmlForMarkdownSerializer(generateHTML(content, extensions));
+      return serializer.turndown(html).trimEnd();
+    },
+  };
+}
 
 const unsupportedSyntaxPatterns: RegExp[] = [
   /\[\^[^\]]+\]/,

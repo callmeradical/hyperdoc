@@ -3182,14 +3182,14 @@ p {
   color: var(--ink-900);
 }
 
-.hyperdoc-editor-shell {
+.rorschach-editor-shell {
   display: flex;
   flex-direction: column;
   min-height: 0;
   height: 100%;
 }
 
-.hyperdoc-editor-toolbar {
+.rorschach-editor-toolbar {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-1);
@@ -3204,7 +3204,7 @@ p {
   z-index: 5;
 }
 
-.hyperdoc-table-controls {
+.rorschach-table-controls {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem;
@@ -3216,7 +3216,7 @@ p {
   flex-shrink: 0;
 }
 
-.hyperdoc-editor-tool {
+.rorschach-editor-tool {
   background: transparent;
   color: var(--hd-fg-subtle);
   border: none;
@@ -3227,22 +3227,22 @@ p {
   transition: color var(--hd-transition-fast);
 }
 
-.hyperdoc-editor-tool:hover:enabled {
+.rorschach-editor-tool:hover:enabled {
   background: rgba(255, 255, 255, 0.08);
   color: var(--hd-fg);
 }
 
-.hyperdoc-editor-tool-active {
+.rorschach-editor-tool-active {
   background: var(--hd-accent-solid);
   color: #000;
   font-weight: 600;
 }
 
-.hyperdoc-table-tool:disabled {
+.rorschach-table-tool:disabled {
   opacity: 0.55;
 }
 
-.hyperdoc-emoji-picker {
+.rorschach-emoji-picker {
   display: grid;
   gap: 0.5rem;
   border: 1px solid var(--line-200);
@@ -3251,13 +3251,13 @@ p {
   padding: 0.65rem;
 }
 
-.hyperdoc-emoji-picker-search {
+.rorschach-emoji-picker-search {
   color: var(--ink-700);
   font-size: 0.8rem;
   font-weight: 600;
 }
 
-.hyperdoc-emoji-picker-list {
+.rorschach-emoji-picker-list {
   display: grid;
   gap: 0.4rem;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
@@ -3265,7 +3265,7 @@ p {
   overflow: auto;
 }
 
-.hyperdoc-emoji-picker-item {
+.rorschach-emoji-picker-item {
   border: 1px solid var(--line-200);
   border-radius: 0.55rem;
   background: #ffffff;
@@ -3278,20 +3278,20 @@ p {
   padding: 0.38rem 0.58rem;
 }
 
-.hyperdoc-emoji-picker-item:hover:enabled {
+.rorschach-emoji-picker-item:hover:enabled {
   background: var(--surface-panel-muted);
 }
 
-.hyperdoc-emoji-picker-glyph {
+.rorschach-emoji-picker-glyph {
   font-size: 1.05rem;
 }
 
-.hyperdoc-emoji-picker-shortcode {
+.rorschach-emoji-picker-shortcode {
   font-size: 0.84rem;
   font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
 }
 
-.hyperdoc-emoji-autocomplete {
+.rorschach-emoji-autocomplete {
   border: 1px solid var(--line-200);
   border-radius: 0.65rem;
   background: #ffffff;
@@ -3300,7 +3300,7 @@ p {
   padding: 0.45rem;
 }
 
-.hyperdoc-emoji-autocomplete-item {
+.rorschach-emoji-autocomplete-item {
   border: 1px solid transparent;
   border-radius: 0.45rem;
   background: transparent;
@@ -3312,16 +3312,16 @@ p {
   padding: 0.28rem 0.42rem;
 }
 
-.hyperdoc-emoji-autocomplete-item:hover:enabled {
+.rorschach-emoji-autocomplete-item:hover:enabled {
   background: var(--surface-panel-muted);
 }
 
-.hyperdoc-emoji-autocomplete-item-active {
+.rorschach-emoji-autocomplete-item-active {
   border-color: var(--tab-active-border);
   background: var(--tab-active-bg);
 }
 
-.hyperdoc-editor-warning {
+.rorschach-editor-warning {
   margin: 0;
   border-style: solid;
   border-color: #e8d8a0;
@@ -3329,14 +3329,14 @@ p {
   color: #8a6c14;
 }
 
-.hyperdoc-editor-scroll-container {
+.rorschach-editor-scroll-container {
   flex: 1;
   min-height: 0;
   overflow: auto;
   order: 0;
 }
 
-.hyperdoc-editor-scroll-container .tiptap {
+.rorschach-editor-scroll-container .tiptap {
   min-height: 100%;
 }
 
@@ -3350,20 +3350,20 @@ p {
 }
 
 /* When TOC is present, shift editor content right so it doesn't overlap */
-.editor-pane:has(> .toc) .hyperdoc-editor-scroll-container {
+.editor-pane:has(> .toc) .rorschach-editor-scroll-container {
   padding-left: 0;
 }
 
-.editor-pane:has(> .toc) .hyperdoc-editor-content {
+.editor-pane:has(> .toc) .rorschach-editor-content {
   margin-left: max(calc((100% - var(--hd-editor-max-width)) / 2), 176px);
   margin-right: auto;
 }
 
-.hyperdoc-editor-shell-mode-typewriter .hyperdoc-editor-scroll-container {
+.rorschach-editor-shell-mode-typewriter .rorschach-editor-scroll-container {
   scroll-behavior: smooth;
 }
 
-.hyperdoc-editor-content {
+.rorschach-editor-content {
   min-height: 100%;
   margin: 0 auto;
   padding: var(--hd-editor-padding-y) var(--hd-editor-padding-x);
@@ -3379,31 +3379,31 @@ p {
 }
 
 /* Normalize heading and list spacing inside editor — graduated for hierarchy */
-.hyperdoc-editor-content h1 { margin: 1.5em 0 0.4em; }
-.hyperdoc-editor-content h2 { margin: 1.4em 0 0.35em; }
-.hyperdoc-editor-content h3 { margin: 1.15em 0 0.3em; }
-.hyperdoc-editor-content h4,
-.hyperdoc-editor-content h5,
-.hyperdoc-editor-content h6 { margin: 1em 0 0.25em; }
+.rorschach-editor-content h1 { margin: 1.5em 0 0.4em; }
+.rorschach-editor-content h2 { margin: 1.4em 0 0.35em; }
+.rorschach-editor-content h3 { margin: 1.15em 0 0.3em; }
+.rorschach-editor-content h4,
+.rorschach-editor-content h5,
+.rorschach-editor-content h6 { margin: 1em 0 0.25em; }
 
-.hyperdoc-editor-content h1:first-child,
-.hyperdoc-editor-content h2:first-child,
-.hyperdoc-editor-content h3:first-child {
+.rorschach-editor-content h1:first-child,
+.rorschach-editor-content h2:first-child,
+.rorschach-editor-content h3:first-child {
   margin-top: 0;
 }
 
-.hyperdoc-editor-content p {
+.rorschach-editor-content p {
   margin: 0 0 0.5em;
 }
 
-.hyperdoc-editor-content ul,
-.hyperdoc-editor-content ol {
+.rorschach-editor-content ul,
+.rorschach-editor-content ol {
   margin: 0.35em 0;
 }
 
-.hyperdoc-editor-content p:last-child,
-.hyperdoc-editor-content ul:last-child,
-.hyperdoc-editor-content ol:last-child {
+.rorschach-editor-content p:last-child,
+.rorschach-editor-content ul:last-child,
+.rorschach-editor-content ol:last-child {
   margin-bottom: 0;
 }
 
@@ -3431,32 +3431,32 @@ p {
   user-select: none;
 }
 
-.hyperdoc-editor-content::selection,
-.hyperdoc-editor-content *::selection {
+.rorschach-editor-content::selection,
+.rorschach-editor-content *::selection {
   background: var(--editor-selection-bg);
   color: var(--editor-selection-fg);
 }
 
-.hyperdoc-math-node {
+.rorschach-math-node {
   border-radius: 0.45rem;
   border: 1px solid transparent;
 }
 
-.hyperdoc-math-node-inline {
+.rorschach-math-node-inline {
   display: inline-flex;
   align-items: center;
   padding: 0.08rem 0.2rem;
   margin: 0 0.08rem;
 }
 
-.hyperdoc-math-node-block {
+.rorschach-math-node-block {
   display: block;
   margin: 0.5rem 0;
   padding: 0.45rem 0.6rem;
   overflow-x: auto;
 }
 
-.hyperdoc-math-error {
+.rorschach-math-error {
   border-color: #efb4c0;
   background: #fff4f7;
   color: #962439;
@@ -3464,24 +3464,24 @@ p {
   white-space: pre-wrap;
 }
 
-.hyperdoc-math-error-message {
+.rorschach-math-error-message {
   font-size: 0.85em;
 }
 
-.hyperdoc-code-block-node {
+.rorschach-code-block-node {
   border: 1px solid var(--hd-border);
   border-radius: var(--hd-radius);
   background: var(--hd-surface);
   padding: 0.55rem 0.6rem;
 }
 
-.hyperdoc-code-block-controls {
+.rorschach-code-block-controls {
   display: flex;
   justify-content: flex-end;
   margin-bottom: 0.45rem;
 }
 
-.hyperdoc-code-block-label {
+.rorschach-code-block-label {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
@@ -3490,7 +3490,7 @@ p {
   font-weight: 600;
 }
 
-.hyperdoc-code-block-select {
+.rorschach-code-block-select {
   width: auto;
   min-width: 8rem;
   border-radius: 0.5rem;
@@ -3499,7 +3499,7 @@ p {
   padding: 0.2rem 0.45rem;
 }
 
-.hyperdoc-code-block-error {
+.rorschach-code-block-error {
   margin: 0 0 0.45rem;
   border: 1px solid #efb4c0;
   background: #fff4f7;
@@ -3509,13 +3509,13 @@ p {
   font-size: 0.86rem;
 }
 
-.hyperdoc-code-block-highlight pre,
-.hyperdoc-code-block-fallback {
+.rorschach-code-block-highlight pre,
+.rorschach-code-block-fallback {
   margin: 0;
   overflow-x: auto;
 }
 
-.hyperdoc-code-block-highlight .shiki {
+.rorschach-code-block-highlight .shiki {
   border-radius: 0.55rem;
   border: 1px solid var(--line-200);
   background: #0f1720;
@@ -3524,20 +3524,20 @@ p {
   font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
 }
 
-.hyperdoc-code-token-keyword {
+.rorschach-code-token-keyword {
   color: #8fc7ff;
   font-weight: 600;
 }
 
-.hyperdoc-code-token-number {
+.rorschach-code-token-number {
   color: #ffd38f;
 }
 
-.hyperdoc-code-token-string {
+.rorschach-code-token-string {
   color: #97e7b8;
 }
 
-.hyperdoc-code-block-fallback {
+.rorschach-code-block-fallback {
   border-radius: 0.55rem;
   border: 1px solid var(--line-200);
   background: #111a24;
@@ -3546,8 +3546,8 @@ p {
   font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
 }
 
-.hyperdoc-mermaid-node,
-.hyperdoc-frontmatter-node {
+.rorschach-mermaid-node,
+.rorschach-frontmatter-node {
   border: 1px solid var(--line-200);
   border-radius: 0.7rem;
   background: var(--surface-panel-strong);
@@ -3555,8 +3555,8 @@ p {
   margin: 0.55rem 0;
 }
 
-.hyperdoc-mermaid-title,
-.hyperdoc-frontmatter-title {
+.rorschach-mermaid-title,
+.rorschach-frontmatter-title {
   margin: 0 0 0.45rem;
   color: var(--ink-700);
   font-size: 0.82rem;
@@ -3565,14 +3565,14 @@ p {
   letter-spacing: 0.04em;
 }
 
-.hyperdoc-mermaid-preview svg {
+.rorschach-mermaid-preview svg {
   width: 100%;
   max-width: 100%;
   height: auto;
 }
 
-.hyperdoc-mermaid-source,
-.hyperdoc-frontmatter-content {
+.rorschach-mermaid-source,
+.rorschach-frontmatter-content {
   margin: 0;
   border: 1px solid var(--line-200);
   border-radius: 0.55rem;
@@ -3584,18 +3584,18 @@ p {
   white-space: pre-wrap;
 }
 
-.hyperdoc-mermaid-error {
+.rorschach-mermaid-error {
   margin: 0.45rem 0 0;
   color: #a43b4f;
   font-size: 0.82rem;
   font-weight: 600;
 }
 
-.hyperdoc-editor-shell-mode-focus .hyperdoc-editor-content {
+.rorschach-editor-shell-mode-focus .rorschach-editor-content {
   position: relative;
 }
 
-.hyperdoc-editor-shell-mode-focus .hyperdoc-editor-content::after {
+.rorschach-editor-shell-mode-focus .rorschach-editor-content::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -3613,12 +3613,12 @@ p {
   transition: background 120ms ease;
 }
 
-.hyperdoc-editor-source-actions {
+.rorschach-editor-source-actions {
   display: flex;
   justify-content: flex-end;
 }
 
-.hyperdoc-editor-source {
+.rorschach-editor-source {
   width: 100%;
   min-height: 320px;
   max-height: min(68vh, 780px);
@@ -3632,7 +3632,7 @@ p {
   font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
 }
 
-.hyperdoc-editor-source:focus-visible {
+.rorschach-editor-source:focus-visible {
   outline: 2px solid var(--accent-500);
   outline-offset: 2px;
 }
@@ -3842,11 +3842,11 @@ p {
   .editor-pane > .toc .toc-item-h5,
   .editor-pane > .toc .toc-item-h6 { padding-left: 0; }
 
-  .editor-pane:has(> .toc) .hyperdoc-editor-scroll-container {
+  .editor-pane:has(> .toc) .rorschach-editor-scroll-container {
     padding-left: 0;
   }
 
-  .editor-pane:has(> .toc) .hyperdoc-editor-content {
+  .editor-pane:has(> .toc) .rorschach-editor-content {
     margin-left: auto;
     margin-right: auto;
   }
@@ -3878,7 +3878,7 @@ p {
     font-size: 11px;
   }
 
-  .hyperdoc-editor-content {
+  .rorschach-editor-content {
     max-width: 100%;
     padding-left: 1rem;
     padding-right: 1rem;
@@ -3909,7 +3909,7 @@ p {
   }
 
   /* Larger touch targets for toolbar */
-  .hyperdoc-editor-tool {
+  .rorschach-editor-tool {
     min-height: 44px;
     min-width: 44px;
     display: inline-flex;
@@ -3919,7 +3919,7 @@ p {
     font-size: var(--hd-font-size-sm);
   }
 
-  .hyperdoc-editor-toolbar {
+  .rorschach-editor-toolbar {
     gap: 0.25rem;
     padding: 0.25rem 0.5rem;
   }
@@ -3955,4 +3955,58 @@ p {
   .dialog-overlay .dialog-surface {
     width: 95vw;
   }
+}
+
+/* ── Print styles for PDF export ── */
+@media print {
+  /* Hide everything except the editor content */
+  .workspace-header,
+  .sidebar,
+  .tab-bar,
+  .status-bar,
+  .selection-toolbar,
+  .fab-container,
+  .sp,
+  .dialog-overlay,
+  .prd-score-margin,
+  .toc-sidebar,
+  .kb-panel,
+  .settings-panel,
+  nav,
+  header,
+  footer {
+    display: none !important;
+  }
+
+  body {
+    background: white !important;
+    color: #1a1a1a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .workspace-layout {
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .editor-pane,
+  .ProseMirror {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+    color: #1a1a1a !important;
+    background: white !important;
+  }
+
+  pre {
+    background: #f1f5f9 !important;
+    border: 1px solid #e2e8f0 !important;
+    white-space: pre-wrap !important;
+    word-wrap: break-word !important;
+  }
+
+  a { color: #1a1a1a !important; text-decoration: underline !important; }
+  @page { margin: 1in; }
 }

@@ -1,10 +1,10 @@
 import type { AnyExtension } from '@tiptap/core';
-import { createCodeBlockPlugin } from '@hyperdoc/plugin-code-block';
-import { createEmojiPlugin } from '@hyperdoc/plugin-emoji';
-import { createFrontMatterPlugin } from '@hyperdoc/plugin-frontmatter';
-import { createMermaidPlugin } from '@hyperdoc/plugin-mermaid';
-import { createMathPlugin } from '@hyperdoc/plugin-math';
-import { createPluginHost } from '@hyperdoc/plugin-host';
+import { createCodeBlockPlugin } from '@rorschach/plugin-code-block';
+import { createEmojiPlugin } from '@rorschach/plugin-emoji';
+import { createFrontMatterPlugin } from '@rorschach/plugin-frontmatter';
+import { createMermaidPlugin } from '@rorschach/plugin-mermaid';
+import { createMathPlugin } from '@rorschach/plugin-math';
+import { createPluginHost } from '@rorschach/plugin-host';
 
 const firstPartyPluginDefinitions = [
   createMathPlugin(),

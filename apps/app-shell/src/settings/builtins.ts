@@ -1,7 +1,8 @@
 import { registerCategory, registerSetting } from './registry';
 import { registerFabAction } from './fab-registry';
 import { registerKeybinding } from './keybindings';
-import { THEMES, applyTheme } from '@hyperdoc/themes';
+import { THEMES, applyTheme, type ThemeRegistry } from '@rorschach/themes';
+import type { PluginManager } from '@rorschach/editor/src/plugin-manager';
 import { getCoreValue, setCoreValue } from './store';
 
 const DEFAULT_EDITOR_FONT = 'Menlo, monospace';
@@ -58,6 +59,8 @@ function applyEditorFontSize(size: number): void {
 export interface BuiltinSettingsBindings {
   getFontSize(): number;
   setFontSize(size: number): void;
+  themeRegistry?: ThemeRegistry;
+  pluginManager?: PluginManager;
 }
 
 export function registerBuiltinSettings(bindings: BuiltinSettingsBindings): void {
@@ -80,15 +83,19 @@ export function registerBuiltinSettings(bindings: BuiltinSettingsBindings): void
 
   // ── Core: Appearance ──
 
+  const themeOptions = bindings.themeRegistry
+    ? bindings.themeRegistry.getAllThemes().map((t) => ({ value: t.key, label: t.name }))
+    : THEMES.map((t) => ({ value: t.key, label: t.name }));
+
   registerSetting({
     id: 'appearance.theme',
     label: 'Theme',
     description: 'Choose a color theme',
     category: 'appearance',
     type: 'select',
-    options: THEMES.map((t) => ({ value: t.key, label: t.name })),
+    options: themeOptions,
     getValue: () => getCoreValue('theme') || 'rorschach-dark',
-    setValue: (v) => { setCoreValue('theme', v); applyTheme(v); }
+    setValue: (v) => { setCoreValue('theme', v); applyTheme(v, { registry: bindings.themeRegistry }); }
   });
 
   // ── Core: Editor ──
@@ -145,11 +152,31 @@ export function registerBuiltinSettings(bindings: BuiltinSettingsBindings): void
   registerKeybinding({ id: 'select-all', label: 'Select all (editor)', keys: 'Cmd+A', category: 'Editor' });
   registerKeybinding({ id: 'dismiss', label: 'Close / dismiss', keys: 'Esc', category: 'Navigation' });
 
+  // ── Plugins ──
+
+  if (bindings.pluginManager) {
+    registerCategory({ id: 'plugins', label: 'Plugins', icon: '\uD83E\uDDE9', order: 5 });
+
+    for (const plugin of bindings.pluginManager.getPluginInfo()) {
+      registerSetting({
+        id: `plugins.${plugin.name}.enabled`,
+        label: plugin.name,
+        description: plugin.description,
+        category: 'plugins',
+        type: 'toggle',
+        getValue: () => {
+          const info = bindings.pluginManager!.getPluginInfo().find((p) => p.name === plugin.name);
+          return info?.enabled ? 'true' : 'false';
+        },
+        setValue: (v) => bindings.pluginManager!.setPluginEnabled(plugin.name, v === 'true'),
+      });
+    }
+  }
+
   // ── FAB actions ──
 
   registerFabAction({ id: 'publish', label: 'Publish', icon: '\u25B2', order: 1, accent: true, handler: () => {} });
   // NOTE: 'ai-assistant' FAB action is registered by the AI Assistant plugin
-  registerFabAction({ id: 'collaborate', label: 'Collaborate', icon: '\uD83D\uDC65', order: 3, handler: () => {} });
   registerFabAction({ id: 'export-pdf', label: 'Export PDF', icon: '\uD83D\uDCC4', order: 4, handler: () => {} });
   registerFabAction({ id: 'version-history', label: 'Version History', icon: '\uD83D\uDD51', order: 5, handler: () => {} });
 }

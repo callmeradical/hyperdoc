@@ -34,7 +34,7 @@ export function TableOfContents({ markdown }: TableOfContentsProps) {
 
   const handleClick = (entry: TocEntry) => {
     // Find the heading in the rendered editor by matching text content
-    const editorEl = document.querySelector('.hyperdoc-editor-content');
+    const editorEl = document.querySelector('.rorschach-editor-content');
     if (!editorEl) return;
 
     const hTags = editorEl.querySelectorAll('h1, h2, h3, h4, h5, h6');

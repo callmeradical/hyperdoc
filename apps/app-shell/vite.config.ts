@@ -4,11 +4,19 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   plugins: [react()],
   define: {
-    __HYPERDOC_COLLAB_URL__: JSON.stringify(process.env.HYPERDOC_COLLAB_URL ?? '')
+    __RORSCHACH_COLLAB_URL__: JSON.stringify(process.env.RORSCHACH_COLLAB_URL ?? '')
   },
   root: new URL('.', import.meta.url).pathname,
   build: {
     outDir: 'dist',
-    emptyOutDir: true
+    emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          mermaid: ['mermaid'],
+          katex: ['katex'],
+        }
+      }
+    }
   }
 });

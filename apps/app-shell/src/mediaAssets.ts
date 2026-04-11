@@ -157,7 +157,7 @@ export function planImageAsset(input: ImageAssetPlanInput): ImageAssetPlan {
     const fileLabel = input.fileName.trim() || 'clipboard-item';
     return {
       status: 'rejected',
-      message: `Unsupported file type "${fileLabel}". Hyperdoc accepts only ${SUPPORTED_IMAGE_TYPES_DESCRIPTION} images for paste and drop.`
+      message: `Unsupported file type "${fileLabel}". rorschach.md accepts only ${SUPPORTED_IMAGE_TYPES_DESCRIPTION} images for paste and drop.`
     };
   }
 
@@ -171,8 +171,8 @@ export function planImageAsset(input: ImageAssetPlanInput): ImageAssetPlan {
   const contentHash = computeContentHash(input.bytes);
 
   const assetDirectory = documentDirectory
-    ? `${documentDirectory}/.hyperdoc-assets/${documentStem}`
-    : `.hyperdoc-assets/${documentStem}`;
+    ? `${documentDirectory}/.rorschach-assets/${documentStem}`
+    : `.rorschach-assets/${documentStem}`;
   const assetFileName = `${sanitizedBaseName}-${contentHash}.${resolvedExtension}`;
   const repoAssetPath = `${assetDirectory}/${assetFileName}`;
 

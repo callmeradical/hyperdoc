@@ -1,10 +1,10 @@
 import { Node as TiptapNode, mergeAttributes } from '@tiptap/core';
-import type { HyperdocPlugin } from '@hyperdoc/plugin-host';
+import type { RorschachPlugin } from '@rorschach/plugin-host';
 import type MarkdownIt from 'markdown-it';
 import type TurndownService from 'turndown';
 
 const MERMAID_TAG = 'div';
-const MERMAID_ATTRIBUTE = 'data-hyperdoc-mermaid';
+const MERMAID_ATTRIBUTE = 'data-rorschach-mermaid';
 const MERMAID_SOURCE_ATTRIBUTE = 'data-mermaid-source';
 
 const MERMAID_DIAGRAM_PREFIX = /^(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|journey|gantt|pie|mindmap|timeline|gitGraph|quadrantChart|sankey-beta|xychart-beta|block-beta|packet-beta|kanban|architecture)\b/i;
@@ -111,23 +111,23 @@ function formatMermaidFence(source: string): string {
 
 function createMermaidNodeView(source: string): { dom: HTMLElement; destroy: () => void } {
   const dom = document.createElement('figure');
-  dom.className = 'hyperdoc-mermaid-node';
+  dom.className = 'rorschach-mermaid-node';
   dom.setAttribute('contenteditable', 'false');
 
   const title = document.createElement('figcaption');
-  title.className = 'hyperdoc-mermaid-title';
+  title.className = 'rorschach-mermaid-title';
   title.textContent = 'Mermaid diagram';
 
   const preview = document.createElement('div');
-  preview.className = 'hyperdoc-mermaid-preview';
+  preview.className = 'rorschach-mermaid-preview';
 
   const sourceFallback = document.createElement('pre');
-  sourceFallback.className = 'hyperdoc-mermaid-source';
+  sourceFallback.className = 'rorschach-mermaid-source';
   sourceFallback.textContent = source;
   sourceFallback.hidden = true;
 
   const errorMessage = document.createElement('p');
-  errorMessage.className = 'hyperdoc-mermaid-error';
+  errorMessage.className = 'rorschach-mermaid-error';
   errorMessage.hidden = true;
 
   const showError = (message: string) => {
@@ -153,7 +153,7 @@ function createMermaidNodeView(source: string): { dom: HTMLElement; destroy: () 
   sourceFallback.hidden = true;
 
   let destroyed = false;
-  const renderId = `hyperdoc-mermaid-${mermaidRenderCount++}`;
+  const renderId = `rorschach-mermaid-${mermaidRenderCount++}`;
 
   void getMermaidApi()
     .then((mermaidApi) => mermaidApi.render(renderId, source))
@@ -269,7 +269,7 @@ export function installMermaidMarkdownIt(markdownParser: MarkdownIt): void {
 }
 
 export function installMermaidTurndownRules(markdownSerializer: TurndownService): void {
-  markdownSerializer.addRule('hyperdocMermaid', {
+  markdownSerializer.addRule('rorschachMermaid', {
     filter: (node) => {
       const element = node as globalThis.Node & {
         getAttribute?: (name: string) => string | null;
@@ -284,10 +284,13 @@ export function installMermaidTurndownRules(markdownSerializer: TurndownService)
   });
 }
 
-export function createMermaidPlugin(): HyperdocPlugin {
+export function createMermaidPlugin(): RorschachPlugin {
   return {
     name: 'plugin-mermaid',
     version: '0.1.0',
-    extensions: [MermaidDiagram]
+    description: 'Mermaid diagram rendering in fenced code blocks',
+    extensions: [MermaidDiagram],
+    installMarkdownParser: (parser) => installMermaidMarkdownIt(parser as MarkdownIt),
+    installMarkdownSerializer: (serializer) => installMermaidTurndownRules(serializer as TurndownService),
   };
 }

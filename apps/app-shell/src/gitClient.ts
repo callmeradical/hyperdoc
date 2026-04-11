@@ -864,7 +864,7 @@ function createMockClient(): GitClient {
         ...repo,
         files: {
           ...repo.files,
-          [normalized]: `__hyperdoc_binary__${bytes.length}`
+          [normalized]: `__rorschach_binary__${bytes.length}`
         },
         dirtyFiles: [...dirtySet]
       });

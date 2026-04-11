@@ -149,7 +149,7 @@ fn render_markdown_html(markdown: &str) -> String {
 <head>\
 <meta charset=\"utf-8\" />\
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\
-<title>Hyperdoc Export</title>\
+<title>rorschach.md Export</title>\
 <style>\
 body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #0f1720; margin: 2rem; line-height: 1.55; }}\
 h1, h2, h3, h4, h5, h6 {{ line-height: 1.25; margin-top: 1.4em; }}\
@@ -409,14 +409,14 @@ mod tests {
 
     #[test]
     fn html_export_contains_rendered_elements() {
-        let html = render_markdown_html("# Hyperdoc\n\n- item one\n- item two\n");
-        assert!(html.contains("<h1>Hyperdoc</h1>"));
+        let html = render_markdown_html("# rorschach.md\n\n- item one\n- item two\n");
+        assert!(html.contains("<h1>rorschach.md</h1>"));
         assert!(html.contains("<li>item one</li>"));
     }
 
     #[test]
     fn pdf_export_is_non_empty_pdf_document() {
-        let bytes = build_simple_pdf("Hyperdoc export smoke test");
+        let bytes = build_simple_pdf("rorschach.md export smoke test");
         assert!(bytes.len() > 64);
         assert!(bytes.starts_with(b"%PDF-1.4"));
         assert!(bytes.ends_with(b"%%EOF\n"));

@@ -52,14 +52,14 @@ export function runPreflight(options) {
     failures.push('`cargo` is required on PATH to run backend checks and desktop builds.');
   }
 
-  if (options.requireCollabUrl && !process.env.HYPERDOC_COLLAB_URL) {
+  if (options.requireCollabUrl && !process.env.RORSCHACH_COLLAB_URL) {
     failures.push(
-      'HYPERDOC_COLLAB_URL is required for startup. Example: HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev'
+      'RORSCHACH_COLLAB_URL is required for startup. Example: RORSCHACH_COLLAB_URL=ws://127.0.0.1:1234 npm run dev'
     );
   }
 
   if (failures.length > 0) {
-    console.error('Hyperdoc preflight failed:');
+    console.error('rorschach.md preflight failed:');
     for (const failure of failures) {
       console.error(`- ${failure}`);
     }

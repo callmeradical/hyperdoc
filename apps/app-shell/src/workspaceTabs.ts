@@ -1,4 +1,4 @@
-import type { MarkdownEditorViewState } from '@hyperdoc/editor';
+import type { MarkdownEditorViewState } from '@rorschach/editor';
 
 export interface WorkspaceTabState {
   isLoading: boolean;

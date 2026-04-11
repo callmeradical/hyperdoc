@@ -1,4 +1,4 @@
-import type { MarkdownEditorMode } from '@hyperdoc/editor';
+import type { MarkdownEditorMode } from '@rorschach/editor';
 
 export const SAFE_DEFAULT_EDITOR_MODE: MarkdownEditorMode = 'visual';
 

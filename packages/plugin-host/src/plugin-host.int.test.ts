@@ -1,6 +1,6 @@
 import Bold from '@tiptap/extension-bold';
 import { describe, expect, it } from 'vitest';
-import { createPluginHost, PluginHostError, type HyperdocPlugin } from './index';
+import { createPluginHost, PluginHostError, type RorschachPlugin } from './index';
 
 describe('plugin host integration', () => {
   it('registers plugins and rejects duplicates', () => {
@@ -44,7 +44,7 @@ describe('plugin host integration', () => {
 
   it('supports register, list, get, activate, and deactivate', () => {
     const host = createPluginHost();
-    const plugin: HyperdocPlugin = { name: 'math', version: '1.0.0' };
+    const plugin: RorschachPlugin = { name: 'math', version: '1.0.0' };
 
     host.register(plugin);
     expect(host.list()).toEqual([plugin]);
@@ -104,7 +104,7 @@ describe('plugin host integration', () => {
 
   it('activates a plugin with a TipTap mark extension and editor command', () => {
     const host = createPluginHost();
-    const plugin: HyperdocPlugin = {
+    const plugin: RorschachPlugin = {
       name: 'formatting',
       version: '1.0.0',
       extensions: [Bold],

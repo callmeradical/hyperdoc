@@ -2,14 +2,14 @@ import { Node as TiptapNode, mergeAttributes } from '@tiptap/core';
 import katex from 'katex';
 import type MarkdownIt from 'markdown-it';
 import type TurndownService from 'turndown';
-import type { HyperdocPlugin } from '@hyperdoc/plugin-host';
+import type { RorschachPlugin } from '@rorschach/plugin-host';
 
-const MATH_INLINE_TOKEN = 'hyperdoc_math_inline';
-const MATH_BLOCK_TOKEN = 'hyperdoc_math_block';
+const MATH_INLINE_TOKEN = 'rorschach_math_inline';
+const MATH_BLOCK_TOKEN = 'rorschach_math_block';
 const MATH_INLINE_TAG = 'span';
 const MATH_BLOCK_TAG = 'div';
-const MATH_INLINE_ATTRIBUTE = 'data-hyperdoc-math-inline';
-const MATH_BLOCK_ATTRIBUTE = 'data-hyperdoc-math-block';
+const MATH_INLINE_ATTRIBUTE = 'data-rorschach-math-inline';
+const MATH_BLOCK_ATTRIBUTE = 'data-rorschach-math-block';
 
 interface MarkdownInlineState {
   src: string;
@@ -71,18 +71,18 @@ function renderMathNode(
   options: { displayMode: boolean; sourceText: string }
 ): void {
   try {
-    dom.classList.remove('hyperdoc-math-error');
+    dom.classList.remove('rorschach-math-error');
     dom.innerHTML = katex.renderToString(latex, {
       displayMode: options.displayMode,
       throwOnError: true,
       strict: 'ignore'
     });
   } catch (error: unknown) {
-    dom.classList.add('hyperdoc-math-error');
+    dom.classList.add('rorschach-math-error');
     dom.textContent = options.sourceText;
 
     const errorMessage = document.createElement('span');
-    errorMessage.className = 'hyperdoc-math-error-message';
+    errorMessage.className = 'rorschach-math-error-message';
     errorMessage.textContent = ` Invalid LaTeX: ${readErrorMessage(error)}`;
     dom.append(errorMessage);
   }
@@ -90,7 +90,7 @@ function renderMathNode(
 
 function createInlineMathNodeView(latex: string): { dom: HTMLElement } {
   const dom = document.createElement('span');
-  dom.className = 'hyperdoc-math-node hyperdoc-math-node-inline';
+  dom.className = 'rorschach-math-node rorschach-math-node-inline';
   dom.setAttribute('contenteditable', 'false');
 
   renderMathNode(dom, latex, {
@@ -103,7 +103,7 @@ function createInlineMathNodeView(latex: string): { dom: HTMLElement } {
 
 function createBlockMathNodeView(latex: string): { dom: HTMLElement } {
   const dom = document.createElement('div');
-  dom.className = 'hyperdoc-math-node hyperdoc-math-node-block';
+  dom.className = 'rorschach-math-node rorschach-math-node-block';
   dom.setAttribute('contenteditable', 'false');
 
   renderMathNode(dom, latex, {
@@ -321,7 +321,7 @@ export function installMathMarkdownIt(markdownParser: MarkdownIt): void {
 }
 
 export function installMathTurndownRules(markdownSerializer: TurndownService): void {
-  markdownSerializer.addRule('hyperdocMathInline', {
+  markdownSerializer.addRule('rorschachMathInline', {
     filter: (node) => {
       const element = node as globalThis.Node & {
         getAttribute?: (name: string) => string | null;
@@ -334,7 +334,7 @@ export function installMathTurndownRules(markdownSerializer: TurndownService): v
     }
   });
 
-  markdownSerializer.addRule('hyperdocMathBlock', {
+  markdownSerializer.addRule('rorschachMathBlock', {
     filter: (node) => {
       const element = node as globalThis.Node & {
         getAttribute?: (name: string) => string | null;
@@ -348,10 +348,13 @@ export function installMathTurndownRules(markdownSerializer: TurndownService): v
   });
 }
 
-export function createMathPlugin(): HyperdocPlugin {
+export function createMathPlugin(): RorschachPlugin {
   return {
     name: 'plugin-math',
     version: '0.1.0',
-    extensions: [InlineMath, BlockMath]
+    description: 'LaTeX math expressions with KaTeX rendering',
+    extensions: [InlineMath, BlockMath],
+    installMarkdownParser: (parser) => installMathMarkdownIt(parser as MarkdownIt),
+    installMarkdownSerializer: (serializer) => installMathTurndownRules(serializer as TurndownService),
   };
 }

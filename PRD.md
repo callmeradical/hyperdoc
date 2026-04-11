@@ -1,4 +1,4 @@
-# Hyperdoc — Product Requirements Document
+# rorschach.md — Product Requirements Document
 
 ## Problem Statement
 
@@ -6,7 +6,7 @@ Markdown is the lingua franca of technical writing, yet existing desktop editors
 
 ## Solution
 
-Hyperdoc is a cross-platform desktop markdown editor built on Tauri v2 + React + TypeScript + Vite. It provides a MarkText-caliber WYSIWYG editing experience powered by TipTap (ProseMirror), with real-time collaboration via Yjs/Hocuspocus CRDTs and git as the durable storage and versioning layer. A plugin system allows extending the editor with new block types (math, diagrams, etc.) from day one. Documents are markdown files in git repositories — either the user's existing repos or Hyperdoc-managed ones.
+rorschach.md is a cross-platform desktop markdown editor built on Tauri v2 + React + TypeScript + Vite. It provides a MarkText-caliber WYSIWYG editing experience powered by TipTap (ProseMirror), with real-time collaboration via Yjs/Hocuspocus CRDTs and git as the durable storage and versioning layer. A plugin system allows extending the editor with new block types (math, diagrams, etc.) from day one. Documents are markdown files in git repositories — either the user's existing repos or rorschach.md-managed ones.
 
 ## User Stories
 
@@ -29,17 +29,17 @@ Hyperdoc is a cross-platform desktop markdown editor built on Tauri v2 + React +
 17. As a user, I want to open multiple documents in tabs, so that I can work on several files at once.
 18. As a user, I want a sidebar file tree showing the repository structure, so that I can navigate between files without leaving the editor.
 19. As a user, I want keyboard shortcuts for all common formatting operations, so that I can write efficiently without reaching for the mouse.
-20. As a developer, I want to clone a git repo from within Hyperdoc, so that I can start editing a project without using the terminal.
-21. As a user, I want Hyperdoc to auto-commit on save, so that my work is versioned without manual git operations.
+20. As a developer, I want to clone a git repo from within rorschach.md, so that I can start editing a project without using the terminal.
+21. As a user, I want rorschach.md to auto-commit on save, so that my work is versioned without manual git operations.
 22. As a user, I want to view the git history of a document (log, diffs), so that I can see how it evolved over time.
 23. As a user, I want to push and pull from remote git repositories, so that my work is backed up and shared.
 24. As a user, I want to create and switch branches, so that I can work on draft versions without affecting the main document.
 25. As a collaborator, I want to see who else is editing the document and where their cursors are, so that I can coordinate in real time.
 26. As a user, I want the editor to work fully offline, syncing and merging when I reconnect, so that I can write anywhere.
-27. As a developer, I want a plugin API that lets me register new editor block types and inline marks, so that I can extend Hyperdoc with custom content.
-28. As a user, I want Hyperdoc to work on both macOS and Windows, so that I can use it regardless of my OS.
+27. As a developer, I want a plugin API that lets me register new editor block types and inline marks, so that I can extend rorschach.md with custom content.
+28. As a user, I want rorschach.md to work on both macOS and Windows, so that I can use it regardless of my OS.
 29. As a user, I want native OS menus and keyboard shortcuts, so that the app feels like a first-class desktop application.
-30. As a new user, I want to create a new Hyperdoc-managed repository from the app, so that I can start writing without setting up git myself.
+30. As a new user, I want to create a new rorschach.md-managed repository from the app, so that I can start writing without setting up git myself.
 31. As a user, I want CommonMark and GitHub Flavored Markdown (GFM) support, so that my documents render correctly everywhere.
 32. As a user, I want tables with easy row/column manipulation, so that I can structure tabular data without writing raw markdown table syntax.
 
@@ -55,26 +55,26 @@ Hyperdoc is a cross-platform desktop markdown editor built on Tauri v2 + React +
 
 ### Module Architecture
 
-**`@hyperdoc/core` — Plugin Host & Registry**
-- Defines the `HyperdocPlugin` interface: `{ name, version, extensions: TipTapExtension[], commands?: Command[] }`
+**`@rorschach/core` — Plugin Host & Registry**
+- Defines the `RorschachPlugin` interface: `{ name, version, extensions: TipTapExtension[], commands?: Command[] }`
 - Manages plugin lifecycle: register, activate, deactivate
-- Wraps TipTap extensions with a stable Hyperdoc API surface
+- Wraps TipTap extensions with a stable rorschach.md API surface
 - Interface: `PluginRegistry.register(plugin)`, `PluginRegistry.list()`, `PluginRegistry.get(name)`
 
-**`@hyperdoc/editor` — Editor Component**
+**`@rorschach/editor` — Editor Component**
 - React component wrapping TipTap with all registered plugins
 - Editing modes: Source (raw markdown), Typewriter (current line centered), Focus (dim non-active blocks)
 - Toolbar, slash-command menu, keyboard shortcut layer
 - Interface: `<Editor doc={YDoc} plugins={Plugin[]} mode={Mode} theme={Theme} />`
 
-**`@hyperdoc/git` — Git Storage Layer (Rust/Tauri)**
+**`@rorschach/git` — Git Storage Layer (Rust/Tauri)**
 - Rust commands using git2 crate: clone, open, commit, push, pull, log, diff, branch, status
 - File read/write within working tree
 - File watcher (notify crate) for external changes
 - Auto-commit logic (debounced save → commit)
 - Interface: Tauri IPC commands invoked from frontend
 
-**`@hyperdoc/sync` — Collaboration Layer**
+**`@rorschach/sync` — Collaboration Layer**
 - Yjs document binding to TipTap
 - Hocuspocus client for WebSocket sync
 - Awareness protocol for cursor/presence
@@ -82,7 +82,7 @@ Hyperdoc is a cross-platform desktop markdown editor built on Tauri v2 + React +
 - Bridge to git: on session end or explicit save, Yjs doc → markdown → git commit
 - Interface: `SyncProvider.connect(roomId)`, `SyncProvider.disconnect()`, `SyncProvider.awareness`
 
-**`@hyperdoc/themes` — Theme Engine**
+**`@rorschach/themes` — Theme Engine**
 - 6 preset themes: Cadmium Light, Material Dark, Graphite Light, Ulysses Light, One Dark, Solarized Light
 - CSS custom property definitions per theme
 - `applyTheme(name)` swaps the active CSS variable set
@@ -95,7 +95,7 @@ Hyperdoc is a cross-platform desktop markdown editor built on Tauri v2 + React +
 - `plugin-frontmatter` — YAML front matter parsing and display
 - `plugin-emoji` — Emoji autocomplete and picker
 
-**`@hyperdoc/app` — Application Shell**
+**`@rorschach/app` — Application Shell**
 - Tauri window management and native menu integration
 - Sidebar file tree (reads from git working tree)
 - Tab management for multiple open documents
@@ -163,7 +163,7 @@ Hyperdoc is a cross-platform desktop markdown editor built on Tauri v2 + React +
 - `plugin-frontmatter` — YAML front matter
 - Table editing UX (add/remove rows/columns, drag to reorder)
 - Git: clone repos from URL, push/pull to remotes, branch create/switch, log viewer, diff viewer
-- Create new Hyperdoc-managed repos from the app
+- Create new rorschach.md-managed repos from the app
 - Multi-tab support (multiple documents open)
 - Sidebar file tree
 
@@ -208,7 +208,7 @@ Hyperdoc is a cross-platform desktop markdown editor built on Tauri v2 + React +
 - Spell checking (OS-native or Hunspell)
 - Multi-window support (open repos in separate windows)
 - Native OS menus (macOS menu bar, Windows title bar menus)
-- File associations (.md files open in Hyperdoc)
+- File associations (.md files open in rorschach.md)
 - Auto-update mechanism
 - Performance optimization (large documents, many tabs)
 
@@ -218,7 +218,7 @@ Hyperdoc is a cross-platform desktop markdown editor built on Tauri v2 + React +
 - Integration tests: spell checker flags misspelled words, ignores code blocks
 - Integration tests: multiple Tauri windows manage independent state
 - E2E test: export document → verify output file content
-- E2E test: open .md file association → Hyperdoc launches with file loaded
+- E2E test: open .md file association → rorschach.md launches with file loaded
 - Performance test: open a 10,000-line markdown file, measure render time < 2s
 
 ## Testing Decisions
@@ -226,11 +226,11 @@ Hyperdoc is a cross-platform desktop markdown editor built on Tauri v2 + React +
 **What makes a good test**: Tests should verify external behavior through the module's public interface, not implementation details. A test should break only when the behavior it describes changes, not when internals are refactored. For editor tests, assert on the document model output, not on DOM structure.
 
 **Modules under test**:
-- `@hyperdoc/core` — plugin registration, lifecycle, extension resolution
-- `@hyperdoc/editor` — markdown roundtrip, mode behavior, keyboard shortcuts
-- `@hyperdoc/git` — all git operations against temporary repos
-- `@hyperdoc/sync` — Yjs binding, conflict resolution, offline merge, presence
-- `@hyperdoc/themes` — CSS variable application per theme
+- `@rorschach/core` — plugin registration, lifecycle, extension resolution
+- `@rorschach/editor` — markdown roundtrip, mode behavior, keyboard shortcuts
+- `@rorschach/git` — all git operations against temporary repos
+- `@rorschach/sync` — Yjs binding, conflict resolution, offline merge, presence
+- `@rorschach/themes` — CSS variable application per theme
 - All first-party plugins — input/output behavior for each content type
 
 **Test tooling**:
@@ -246,7 +246,7 @@ Hyperdoc is a cross-platform desktop markdown editor built on Tauri v2 + React +
 - **Plugin marketplace/distribution**: Plugins are bundled first-party only. No third-party plugin loading or store.
 - **UI extensibility for plugins**: Plugins cannot modify sidebar, toolbar, menus, or app shell.
 - **Mobile/web versions**: Desktop only (Tauri).
-- **Notion-style databases/blocks**: Hyperdoc is a markdown editor, not a knowledge base.
+- **Notion-style databases/blocks**: rorschach.md is a markdown editor, not a knowledge base.
 - **Paid/premium features**: All features are free and open-source.
 - **Custom theme creation by users**: Users choose from presets; no theme file format for custom themes.
 

@@ -28,7 +28,7 @@ import {
   type MarkdownImageFileInsertRequest,
   type MarkdownImageFileInsertResult,
   type MarkdownEditorViewState
-} from '@hyperdoc/editor';
+} from '@rorschach/editor';
 
 export interface EditorPaneProps {
   filePath: string | null;

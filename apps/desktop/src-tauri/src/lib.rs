@@ -10,10 +10,9 @@ struct AppState {
     auto_commit_manager: git_layer::AutoCommitManager,
 }
 
-const MENU_NEW_WINDOW_ID: &str = "hyperdoc.menu.new-window";
-const MENU_EXPORT_HTML_ID: &str = "hyperdoc.menu.export-html";
-const MENU_EXPORT_PDF_ID: &str = "hyperdoc.menu.export-pdf";
-const MENU_CHECK_UPDATES_ID: &str = "hyperdoc.menu.check-updates";
+const MENU_NEW_WINDOW_ID: &str = "rorschach.menu.new-window";
+const MENU_EXPORT_HTML_ID: &str = "rorschach.menu.export-html";
+const MENU_EXPORT_PDF_ID: &str = "rorschach.menu.export-pdf";
 
 #[derive(Debug, Clone, Serialize)]
 struct MenuActionPayload {
@@ -207,7 +206,6 @@ fn build_app_menu<R: tauri::Runtime>(
         .build()?;
 
     let help_menu = SubmenuBuilder::new(app, "Help")
-        .text(MENU_CHECK_UPDATES_ID, "Check for Updates…")
         .about(None::<tauri::menu::AboutMetadata<'_>>)
         .build()?;
 
@@ -230,7 +228,7 @@ fn create_additional_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Res
     };
 
     WebviewWindowBuilder::new(app, next_label, WebviewUrl::default())
-        .title("Hyperdoc")
+        .title("rorschach.md")
         .inner_size(1280.0, 800.0)
         .resizable(true)
         .build()
@@ -251,7 +249,7 @@ fn handle_menu_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: tauri:
             let payload = MenuActionPayload {
                 action: "export-html".to_string(),
             };
-            if let Err(error) = app.emit("hyperdoc://menu", payload) {
+            if let Err(error) = app.emit("rorschach://menu", payload) {
                 eprintln!("Unable to emit export HTML menu event: {error}");
             }
         }
@@ -259,16 +257,8 @@ fn handle_menu_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: tauri:
             let payload = MenuActionPayload {
                 action: "export-pdf".to_string(),
             };
-            if let Err(error) = app.emit("hyperdoc://menu", payload) {
+            if let Err(error) = app.emit("rorschach://menu", payload) {
                 eprintln!("Unable to emit export PDF menu event: {error}");
-            }
-        }
-        MENU_CHECK_UPDATES_ID => {
-            let payload = MenuActionPayload {
-                action: "check-updates".to_string(),
-            };
-            if let Err(error) = app.emit("hyperdoc://menu", payload) {
-                eprintln!("Unable to emit check updates menu event: {error}");
             }
         }
         _ => {}
@@ -308,8 +298,26 @@ pub fn run() {
             export_document,
             check_for_updates
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to run rorschach.md Tauri application");
+        .build(tauri::generate_context!())
+        .expect("failed to build rorschach.md Tauri application")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Opened { urls } = event {
+                // File association: OS opened the app with file paths
+                let paths: Vec<String> = urls
+                    .iter()
+                    .filter_map(|url| {
+                        if url.scheme() == "file" {
+                            url.to_file_path().ok().map(|p| p.to_string_lossy().into_owned())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                if !paths.is_empty() {
+                    let _ = app_handle.emit("rorschach://file-open", paths);
+                }
+            }
+        });
 }
 
 #[cfg(test)]

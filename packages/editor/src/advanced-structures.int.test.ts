@@ -31,7 +31,7 @@ describe('advanced markdown structures', () => {
   it('roundtrips front matter and mermaid while supporting table edit operations', () => {
     const fixture = [
       '---',
-      'title: Hyperdoc Architecture',
+      'title: rorschach.md Architecture',
       'tags: [docs, diagrams]',
       '---',
       '',
@@ -74,7 +74,7 @@ describe('advanced markdown structures', () => {
 
     const output = editorStateToMarkdown(editor.getJSON());
 
-    expect(output).toContain('---\ntitle: Hyperdoc Architecture\ntags: [docs, diagrams]\n---');
+    expect(output).toContain('---\ntitle: rorschach.md Architecture\ntags: [docs, diagrams]\n---');
     expect(output).toContain('```mermaid\nflowchart LR\nA-->B\n```');
     expect(output).toMatch(/\|\s*Value\s*\|\s*Name\s*\|/);
     expect(output).toMatch(/\|\s*1\s*\|\s*Alpha\s*\|/);

@@ -76,7 +76,7 @@ describe('theme engine', () => {
     expect(theme.key).toBe(SAFE_DEFAULT_THEME_KEY);
     expect(logger).toHaveBeenCalledWith(
       expect.objectContaining({
-        event: 'hyperdoc.theme.fallback',
+        event: 'rorschach.theme.fallback',
         requestedKey: 'unknown-theme',
         fallbackKey: SAFE_DEFAULT_THEME_KEY,
         reason: 'unknown-key'
@@ -92,7 +92,7 @@ describe('theme engine', () => {
     expect(theme.key).toBe(SAFE_DEFAULT_THEME_KEY);
     expect(logger).toHaveBeenCalledWith(
       expect.objectContaining({
-        event: 'hyperdoc.theme.fallback',
+        event: 'rorschach.theme.fallback',
         requestedKey: null,
         fallbackKey: SAFE_DEFAULT_THEME_KEY,
         reason: 'missing-key'

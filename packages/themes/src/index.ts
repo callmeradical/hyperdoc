@@ -1,3 +1,5 @@
+import type { ThemeRegistry } from './registry';
+
 export interface ThemeDefinition {
   key: string;
   name: string;
@@ -15,7 +17,7 @@ export interface ThemeFamily {
 export type ThemeWarningReason = 'missing-key' | 'unknown-key';
 
 export interface ThemeWarning {
-  event: 'hyperdoc.theme.fallback';
+  event: 'rorschach.theme.fallback';
   requestedKey: string | null;
   fallbackKey: string;
   reason: ThemeWarningReason;
@@ -32,12 +34,18 @@ export interface ThemeTarget {
 export interface ApplyThemeOptions {
   target?: ThemeTarget | null;
   logger?: ThemeWarningLogger;
+  registry?: ThemeRegistry | null;
 }
+
+// Re-export sub-modules
+export { validateThemeDefinition, type ThemeValidationResult } from './validation';
+export { loadCustomThemes, saveCustomThemes, type CustomThemeEntry, type CustomThemeMetadata } from './storage';
+export { createThemeRegistry, type ThemeRegistry } from './registry';
 
 export const SAFE_DEFAULT_THEME_KEY = 'rorschach-dark';
 export const DEFAULT_DARK_THEME_KEY = 'rorschach-dark';
 
-const THEME_FALLBACK_EVENT = 'hyperdoc.theme.fallback';
+const THEME_FALLBACK_EVENT = 'rorschach.theme.fallback';
 
 /* ── Theme definitions ── */
 
@@ -319,10 +327,12 @@ function defaultThemeTarget(): ThemeTarget | null {
 
 function resolveTheme(
   requestedKey: string | undefined | null,
-  logger: ThemeWarningLogger
+  logger: ThemeWarningLogger,
+  registry?: ThemeRegistry | null
 ): ThemeDefinition {
   const fallbackTheme = themesByKey.get(SAFE_DEFAULT_THEME_KEY) ?? THEMES[0];
   const normalizedKey = requestedKey?.trim() ?? '';
+  const allThemes = registry ? registry.getAllThemes() : [...THEMES];
 
   if (normalizedKey.length === 0) {
     logger({
@@ -330,20 +340,23 @@ function resolveTheme(
       requestedKey: requestedKey ?? null,
       fallbackKey: fallbackTheme.key,
       reason: 'missing-key',
-      availableKeys: THEMES.map((theme) => theme.key)
+      availableKeys: allThemes.map((theme) => theme.key)
     });
 
     return fallbackTheme;
   }
 
-  const theme = themesByKey.get(normalizedKey);
+  const theme = registry
+    ? registry.getThemeByKey(normalizedKey)
+    : themesByKey.get(normalizedKey) ?? null;
+
   if (!theme) {
     logger({
       event: THEME_FALLBACK_EVENT,
       requestedKey: normalizedKey,
       fallbackKey: fallbackTheme.key,
       reason: 'unknown-key',
-      availableKeys: THEMES.map((entry) => entry.key)
+      availableKeys: allThemes.map((entry) => entry.key)
     });
 
     return fallbackTheme;
@@ -365,7 +378,7 @@ export function applyTheme(
   options: ApplyThemeOptions = {}
 ): ThemeDefinition {
   const logger = options.logger ?? defaultThemeWarningLogger;
-  const theme = resolveTheme(key, logger);
+  const theme = resolveTheme(key, logger, options.registry);
   const target = options.target ?? defaultThemeTarget();
 
   if (!target) {

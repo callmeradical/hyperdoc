@@ -1,7 +1,7 @@
 import { mergeAttributes, type NodeViewRendererProps } from '@tiptap/core';
 import CodeBlock from '@tiptap/extension-code-block';
 import type { ViewMutationRecord } from '@tiptap/pm/view';
-import type { HyperdocPlugin } from '@hyperdoc/plugin-host';
+import type { RorschachPlugin } from '@rorschach/plugin-host';
 
 interface LanguageOption {
   value: string;
@@ -104,22 +104,22 @@ function highlightWithLightweightRules(source: string, language: string): string
     highlighted = highlighted
       .replace(
         /\b(const|let|var|function|return|if|else|for|while|class|interface|type|import|from|export|new|extends|implements)\b/g,
-        '<span class="hyperdoc-code-token-keyword">$1</span>'
+        '<span class="rorschach-code-token-keyword">$1</span>'
       )
-      .replace(/\b(\d+)\b/g, '<span class="hyperdoc-code-token-number">$1</span>');
+      .replace(/\b(\d+)\b/g, '<span class="rorschach-code-token-number">$1</span>');
   } else if (language === 'json') {
     highlighted = highlighted.replace(
       /&quot;([^&]|&(?!quot;))+&quot;/g,
-      '<span class="hyperdoc-code-token-string">$&</span>'
+      '<span class="rorschach-code-token-string">$&</span>'
     );
   } else if (language === 'python' || language === 'rust' || language === 'bash') {
     highlighted = highlighted.replace(
       /\b(def|fn|let|if|else|for|while|return|echo)\b/g,
-      '<span class="hyperdoc-code-token-keyword">$1</span>'
+      '<span class="rorschach-code-token-keyword">$1</span>'
     );
   }
 
-  return `<pre class="shiki github-light hyperdoc-code-block-simple"><code>${highlighted}</code></pre>`;
+  return `<pre class="shiki github-light rorschach-code-block-simple"><code>${highlighted}</code></pre>`;
 }
 
 function clearElementChildren(element: HTMLElement): void {
@@ -153,33 +153,33 @@ function updateLanguageOptions(selectElement: HTMLSelectElement, language: strin
 
 function createCodeBlockNodeView(props: NodeViewRendererProps) {
   const container = document.createElement('div');
-  container.className = 'hyperdoc-code-block-node';
+  container.className = 'rorschach-code-block-node';
   container.spellcheck = false;
-  container.setAttribute('data-hyperdoc-spellcheck-skip', 'true');
+  container.setAttribute('data-rorschach-spellcheck-skip', 'true');
 
   const controls = document.createElement('div');
-  controls.className = 'hyperdoc-code-block-controls';
+  controls.className = 'rorschach-code-block-controls';
 
   const languageLabel = document.createElement('label');
-  languageLabel.className = 'hyperdoc-code-block-label';
+  languageLabel.className = 'rorschach-code-block-label';
   languageLabel.textContent = 'Language';
 
   const languageSelect = document.createElement('select');
-  languageSelect.className = 'hyperdoc-code-block-select';
+  languageSelect.className = 'rorschach-code-block-select';
   languageLabel.append(languageSelect);
 
   const errorMessage = document.createElement('p');
-  errorMessage.className = 'hyperdoc-code-block-error';
+  errorMessage.className = 'rorschach-code-block-error';
   errorMessage.hidden = true;
 
   const highlightedContainer = document.createElement('div');
-  highlightedContainer.className = 'hyperdoc-code-block-highlight';
+  highlightedContainer.className = 'rorschach-code-block-highlight';
 
   const fallbackPre = document.createElement('pre');
-  fallbackPre.className = 'hyperdoc-code-block-fallback';
+  fallbackPre.className = 'rorschach-code-block-fallback';
   fallbackPre.spellcheck = false;
   const fallbackCode = document.createElement('code');
-  fallbackCode.className = 'hyperdoc-code-block-fallback-code';
+  fallbackCode.className = 'rorschach-code-block-fallback-code';
   fallbackCode.spellcheck = false;
   fallbackPre.append(fallbackCode);
 
@@ -339,18 +339,18 @@ export const SyntaxCodeBlock = CodeBlock.extend({
           class: `${this.options.languageClassPrefix}${language}`,
           'data-language': language,
           spellcheck: 'false',
-          'data-hyperdoc-spellcheck-skip': 'true'
+          'data-rorschach-spellcheck-skip': 'true'
         }
       : {
           spellcheck: 'false',
-          'data-hyperdoc-spellcheck-skip': 'true'
+          'data-rorschach-spellcheck-skip': 'true'
         };
 
     return [
       'pre',
       mergeAttributes(HTMLAttributes, language ? { 'data-language': language } : {}, {
         spellcheck: 'false',
-        'data-hyperdoc-spellcheck-skip': 'true'
+        'data-rorschach-spellcheck-skip': 'true'
       }),
       ['code', codeAttributes, 0]
     ];
@@ -361,10 +361,11 @@ export const SyntaxCodeBlock = CodeBlock.extend({
   }
 });
 
-export function createCodeBlockPlugin(): HyperdocPlugin {
+export function createCodeBlockPlugin(): RorschachPlugin {
   return {
     name: 'plugin-code-block',
     version: '0.1.0',
-    extensions: [SyntaxCodeBlock]
+    description: 'Syntax-highlighted code blocks with language picker',
+    extensions: [SyntaxCodeBlock],
   };
 }

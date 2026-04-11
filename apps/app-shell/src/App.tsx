@@ -3,17 +3,41 @@ import type {
   MarkdownEditorViewState,
   MarkdownImageFileInsertRequest,
   MarkdownImageFileInsertResult
-} from '@hyperdoc/editor';
+} from '@rorschach/editor';
 import { listen } from '@tauri-apps/api/event';
-import { homeDir } from '@tauri-apps/api/path';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   applyTheme,
+  createThemeRegistry,
   getDefaultThemeKey,
   getThemeByKey,
   SAFE_DEFAULT_THEME_KEY,
   THEMES
-} from '@hyperdoc/themes';
+} from '@rorschach/themes';
+import { ThemeInstaller } from './settings/ThemeInstaller';
+import { createPluginManager } from '@rorschach/editor/src/plugin-manager';
+import { createMathPlugin } from '@rorschach/plugin-math';
+import { createCodeBlockPlugin } from '@rorschach/plugin-code-block';
+import { createEmojiPlugin } from '@rorschach/plugin-emoji';
+import { createMermaidPlugin } from '@rorschach/plugin-mermaid';
+import { createFrontMatterPlugin } from '@rorschach/plugin-frontmatter';
+import { parseRoute, buildWorkspacePath } from './routing';
+import {
+  type RepoRegistryEntry, type PublishConfig, type PublishStatusMap,
+  type RepoThemeOverrides, type RepoEditorModeOverrides,
+  readRepoRegistry, writeRepoRegistry,
+  readPublishConfig, writePublishConfig,
+  readPublishStatus, writePublishStatus,
+  readRepoThemeOverrides, writeRepoThemeOverrides,
+  readRepoEditorModeOverrides, writeRepoEditorModeOverrides,
+  upsertRepoEntry,
+} from './persistence';
+import {
+  resolveStorePath, readCollabEndpoint, initialPathname,
+  readSystemDarkPreference, summarizeError, sameEditorViewState,
+  defaultEditorViewState, describeActiveFileState, shouldUseTauriRuntime,
+  notifyUser, DEFAULT_AUTO_COMMIT_CONFIG, EDITOR_FONT_SIZES, DEFAULT_EDITOR_FONT_SIZE,
+} from './appUtils';
 import { EditorPane } from './components/EditorPane';
 import { PrdScoreMargin } from './components/PrdScoreMargin';
 import { PrdScorePanel } from './components/PrdScorePanel';
@@ -63,36 +87,8 @@ import {
 } from './gitClient';
 import { planImageAsset } from './mediaAssets';
 
-type Route =
-  | {
-      kind: 'welcome';
-    }
-  | {
-      kind: 'workspace';
-      repoId: string;
-      filePath: string | null;
-    }
-  | {
-      kind: 'settings';
-      repoId: string;
-    }
-  | {
-      kind: 'history';
-      repoId: string;
-      filePath: string;
-    }
-  | {
-      kind: 'collab';
-      roomId: string;
-    };
-
-interface RepoRegistryEntry {
-  id: string;
-  rootPath: string;
-  label: string;
-  source: 'local' | 'clone' | 'managed';
-  remoteUrl: string | null;
-}
+// Types, routing, persistence, and utility functions extracted to:
+//   ./routing.ts, ./persistence.ts, ./appUtils.ts
 
 interface RepoFilesState {
   isLoading: boolean;
@@ -121,8 +117,6 @@ interface FileHistoryState {
   diffErrorMessage: string | null;
 }
 
-type RepoThemeOverrides = Record<string, string>;
-type RepoEditorModeOverrides = Record<string, string>;
 type DirtyCloseDecision = 'save' | 'discard' | 'cancel';
 
 interface DirtyClosePromptState {
@@ -142,461 +136,37 @@ interface MenuActionPayload {
   action?: string;
 }
 
-const REPO_REGISTRY_KEY = 'rorschach.repo-registry.v1';
-const REPO_THEME_OVERRIDES_KEY = 'rorschach.repo-theme-overrides.v1';
-const REPO_EDITOR_MODE_OVERRIDES_KEY = 'rorschach.repo-editor-mode-overrides.v1';
-const PUBLISH_CONFIG_KEY = 'rorschach.publish-config.v1';
-const PUBLISH_STATUS_KEY = 'rorschach.publish-status.v1';
 
-interface PublishConfig {
-  targetRepoPath: string;
-}
 
-interface PublishRecord {
-  publishedAt: number;
-  commitHash: string;
-}
 
-type PublishStatusMap = Record<string, PublishRecord>;
-const STORE_DIR_NAME = '.rorschach';
-const EDITOR_FONT_SIZES = [14, 16, 17, 18, 20, 22, 24];
-const DEFAULT_EDITOR_FONT_SIZE = 17;
-const FALLBACK_STORE_PATH = '/.rorschach';
-
-async function resolveStorePath(): Promise<string> {
-  try {
-    const home = await homeDir();
-    const separator = home.endsWith('/') || home.endsWith('\\') ? '' : '/';
-    return `${home}${separator}${STORE_DIR_NAME}`;
-  } catch {
-    return FALLBACK_STORE_PATH;
-  }
-}
-
-const DEFAULT_AUTO_COMMIT_CONFIG = {
-  enabled: false,
-  debounceMs: 500,
-  messageTemplate: 'Auto-save {{file_path}} at {{timestamp}}'
-};
-
-
-function readCollabEndpoint(): string {
-  const endpoint = (globalThis as { __HYPERDOC_COLLAB_URL__?: unknown }).__HYPERDOC_COLLAB_URL__;
-  if (typeof endpoint === 'string') {
-    return endpoint.trim();
-  }
-
-  return '';
-}
-
-function initialPathname(): string {
-  if (typeof window === 'undefined') {
-    return '/welcome';
-  }
-
-  return window.location.pathname || '/welcome';
-}
-
-function decodeRouteSegment(segment: string): string {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
-}
-
-function decodeFilePath(encodedPath: string): string {
-  return encodedPath
-    .split('/')
-    .filter((segment) => segment.length > 0)
-    .map((segment) => decodeRouteSegment(segment))
-    .join('/');
-}
-
-function encodeFilePath(filePath: string): string {
-  return filePath
-    .split('/')
-    .filter((segment) => segment.length > 0)
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
-}
-
-function parseRoute(pathname: string): Route {
-  if (pathname === '/welcome' || pathname === '/') {
-    return { kind: 'welcome' };
-  }
-
-  const collabMatch = pathname.match(/^\/collab\/([^/]+)$/);
-  if (collabMatch) {
-    return {
-      kind: 'collab',
-      roomId: decodeRouteSegment(collabMatch[1])
-    };
-  }
-
-  const settingsMatch = pathname.match(/^\/repo\/([^/]+)\/settings$/);
-  if (settingsMatch) {
-    return {
-      kind: 'settings',
-      repoId: decodeRouteSegment(settingsMatch[1])
-    };
-  }
-
-  const historyMatch = pathname.match(/^\/repo\/([^/]+)\/history\/(.+)$/);
-  if (historyMatch) {
-    return {
-      kind: 'history',
-      repoId: decodeRouteSegment(historyMatch[1]),
-      filePath: decodeFilePath(historyMatch[2])
-    };
-  }
-
-  const workspaceMatch = pathname.match(/^\/repo\/([^/]+)\/file(?:\/(.*))?$/);
-  if (workspaceMatch) {
-    const repoId = decodeRouteSegment(workspaceMatch[1]);
-    const filePath = workspaceMatch[2] ? decodeFilePath(workspaceMatch[2]) : null;
-    return {
-      kind: 'workspace',
-      repoId,
-      filePath
-    };
-  }
-
-  return { kind: 'welcome' };
-}
-
-function buildWorkspacePath(repoId: string, filePath: string | null): string {
-  const encodedRepoId = encodeURIComponent(repoId);
-  if (!filePath) {
-    return `/repo/${encodedRepoId}/file`;
-  }
-
-  return `/repo/${encodedRepoId}/file/${encodeFilePath(filePath)}`;
-}
-
-
-
-function readRepoRegistry(): RepoRegistryEntry[] {
-  if (typeof window === 'undefined') {
-    return [];
-  }
-
-  try {
-    const raw = window.localStorage.getItem(REPO_REGISTRY_KEY);
-    if (!raw) {
-      return [];
-    }
-
-    const parsed = JSON.parse(raw) as RepoRegistryEntry[];
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-
-    return parsed.filter((entry) => {
-      return (
-        entry &&
-        typeof entry.id === 'string' &&
-        typeof entry.rootPath === 'string' &&
-        typeof entry.label === 'string' &&
-        (entry.source === 'local' || entry.source === 'clone' || entry.source === 'managed')
-      );
-    });
-  } catch {
-    return [];
-  }
-}
-
-function writeRepoRegistry(entries: RepoRegistryEntry[]): void {
-  if (typeof window === 'undefined') {
-    return;
-  }
-
-  window.localStorage.setItem(REPO_REGISTRY_KEY, JSON.stringify(entries));
-}
-
-function readPublishConfig(): PublishConfig | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(PUBLISH_CONFIG_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && typeof parsed.targetRepoPath === 'string') {
-      return { targetRepoPath: parsed.targetRepoPath };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function writePublishConfig(config: PublishConfig): void {
-  if (typeof window === 'undefined') return;
-  window.localStorage.setItem(PUBLISH_CONFIG_KEY, JSON.stringify(config));
-}
-
-function readPublishStatus(): PublishStatusMap {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = window.localStorage.getItem(PUBLISH_STATUS_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return {};
-    const result: PublishStatusMap = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (
-        value &&
-        typeof value === 'object' &&
-        typeof (value as PublishRecord).publishedAt === 'number' &&
-        typeof (value as PublishRecord).commitHash === 'string'
-      ) {
-        result[key] = value as PublishRecord;
-      }
-    }
-    return result;
-  } catch {
-    return {};
-  }
-}
-
-function writePublishStatus(status: PublishStatusMap): void {
-  if (typeof window === 'undefined') return;
-  window.localStorage.setItem(PUBLISH_STATUS_KEY, JSON.stringify(status));
-}
-
-function readRepoThemeOverrides(): RepoThemeOverrides {
-  if (typeof window === 'undefined') {
-    return {};
-  }
-
-  try {
-    const raw = window.localStorage.getItem(REPO_THEME_OVERRIDES_KEY);
-    if (!raw) {
-      return {};
-    }
-
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== 'object') {
-      return {};
-    }
-
-    const sanitizedOverrides: RepoThemeOverrides = {};
-    Object.entries(parsed).forEach(([repoId, themeKey]) => {
-      if (typeof repoId !== 'string' || typeof themeKey !== 'string') {
-        return;
-      }
-
-      sanitizedOverrides[repoId] = themeKey;
-    });
-
-    return sanitizedOverrides;
-  } catch {
-    return {};
-  }
-}
-
-function writeRepoThemeOverrides(overrides: RepoThemeOverrides): void {
-  if (typeof window === 'undefined') {
-    return;
-  }
-
-  window.localStorage.setItem(REPO_THEME_OVERRIDES_KEY, JSON.stringify(overrides));
-}
-
-function readRepoEditorModeOverrides(): RepoEditorModeOverrides {
-  if (typeof window === 'undefined') {
-    return {};
-  }
-
-  try {
-    const raw = window.localStorage.getItem(REPO_EDITOR_MODE_OVERRIDES_KEY);
-    if (!raw) {
-      return {};
-    }
-
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== 'object') {
-      return {};
-    }
-
-    const sanitizedOverrides: RepoEditorModeOverrides = {};
-    Object.entries(parsed).forEach(([repoId, mode]) => {
-      if (typeof repoId !== 'string') {
-        return;
-      }
-
-      sanitizedOverrides[repoId] = String(mode);
-    });
-
-    return sanitizedOverrides;
-  } catch {
-    return {};
-  }
-}
-
-function writeRepoEditorModeOverrides(overrides: RepoEditorModeOverrides): void {
-  if (typeof window === 'undefined') {
-    return;
-  }
-
-  window.localStorage.setItem(REPO_EDITOR_MODE_OVERRIDES_KEY, JSON.stringify(overrides));
-}
-
-function readSystemDarkPreference(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return false;
-  }
-
-  return window.matchMedia('(prefers-color-scheme: dark)').matches;
-}
-
-function generateRepoId(rootPath: string): string {
-  let hash = 0;
-  const seed = `${rootPath}:${Date.now()}:${Math.random().toString(16).slice(2)}`;
-  for (const character of seed) {
-    hash = (hash << 5) - hash + character.charCodeAt(0);
-    hash |= 0;
-  }
-
-  return `repo-${Math.abs(hash).toString(36)}`;
-}
-
-function inferRepoLabel(rootPath: string): string {
-  const normalized = rootPath.replace(/\\/g, '/').replace(/\/$/, '');
-  const pieces = normalized.split('/').filter((segment) => segment.length > 0);
-  if (pieces.length === 0) {
-    return rootPath;
-  }
-
-  return pieces[pieces.length - 1];
-}
-
-function findEntryByRootPath(entries: RepoRegistryEntry[], rootPath: string): RepoRegistryEntry | null {
-  return entries.find((entry) => entry.rootPath === rootPath) ?? null;
-}
-
-function upsertRepoEntry(
-  entries: RepoRegistryEntry[],
-  repo: RepoInfo,
-  source: RepoRegistryEntry['source'],
-  remoteUrl: string | null
-): { updatedEntries: RepoRegistryEntry[]; selectedEntry: RepoRegistryEntry } {
-  const existingEntry = findEntryByRootPath(entries, repo.rootPath);
-
-  if (existingEntry) {
-    const selectedEntry: RepoRegistryEntry = {
-      ...existingEntry,
-      source,
-      remoteUrl
-    };
-
-    const updatedEntries = entries.map((entry) =>
-      entry.id === existingEntry.id ? selectedEntry : entry
-    );
-
-    return {
-      updatedEntries,
-      selectedEntry
-    };
-  }
-
-  const selectedEntry: RepoRegistryEntry = {
-    id: generateRepoId(repo.rootPath),
-    rootPath: repo.rootPath,
-    label: inferRepoLabel(repo.rootPath),
-    source,
-    remoteUrl
-  };
-
-  return {
-    updatedEntries: [...entries, selectedEntry],
-    selectedEntry
-  };
-}
-
-function summarizeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function sameEditorViewState(
-  left: MarkdownEditorViewState | null,
-  right: MarkdownEditorViewState | null
-): boolean {
-  if (!left || !right) {
-    return left === right;
-  }
-
-  return (
-    left.visual.selectionStart === right.visual.selectionStart &&
-    left.visual.selectionEnd === right.visual.selectionEnd &&
-    left.visual.scrollTop === right.visual.scrollTop &&
-    left.source.selectionStart === right.source.selectionStart &&
-    left.source.selectionEnd === right.source.selectionEnd &&
-    left.source.scrollTop === right.source.scrollTop
-  );
-}
-
-function defaultEditorViewState(): MarkdownEditorViewState {
-  return {
-    visual: {
-      selectionStart: 1,
-      selectionEnd: 1,
-      scrollTop: 0
-    },
-    source: {
-      selectionStart: 0,
-      selectionEnd: 0,
-      scrollTop: 0
-    }
-  };
-}
-
-function describeActiveFileState(status: RepoStatusResponse | null, filePath: string | null): string {
-  if (!filePath) {
-    return 'No file selected';
-  }
-
-  if (!status) {
-    return 'Status unavailable';
-  }
-
-  const entry = status.entries.find((candidate) => candidate.path === filePath);
-  if (!entry) {
-    return 'clean';
-  }
-
-  return entry.states.join(', ');
-}
-
-function shouldUseTauriRuntime(): boolean {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-
-  return '__TAURI_INTERNALS__' in window || '__TAURI__' in window;
-}
-
-async function notifyUser(message: string): Promise<void> {
-  if (typeof window === 'undefined' || !('Notification' in window)) {
-    return;
-  }
-
-  if (window.Notification.permission === 'granted') {
-    new window.Notification('rorschach.md', { body: message });
-    return;
-  }
-
-  if (window.Notification.permission !== 'default') {
-    return;
-  }
-
-  const permission = await window.Notification.requestPermission();
-  if (permission === 'granted') {
-    new window.Notification('rorschach.md', { body: message });
-  }
-}
-
-// Initialize plugin system (module-level, runs once)
-// 1. Core settings (appearance, editor, publishing, keybindings)
+// Initialize theme registry (module-level, runs once)
+const themeRegistry = createThemeRegistry(THEMES);
+
+// Initialize plugin manager (module-level, runs once)
+const savedPluginState = getCoreValue('plugins.enabledSet');
+const initialEnabledSet = savedPluginState
+  ? new Set(JSON.parse(savedPluginState) as string[])
+  : undefined;
+
+const pluginManager = createPluginManager({
+  pluginFactories: [
+    createMathPlugin,
+    createCodeBlockPlugin,
+    createEmojiPlugin,
+    createMermaidPlugin,
+    createFrontMatterPlugin,
+  ],
+  initialEnabledSet,
+});
+
+// Persist plugin enabled set on change
+pluginManager.subscribe(() => {
+  const enabled = pluginManager.getPluginInfo().filter((p) => p.enabled).map((p) => p.name);
+  setCoreValue('plugins.enabledSet', JSON.stringify(enabled));
+});
+
+// Initialize settings (module-level, runs once)
+// 1. Core settings (appearance, editor, publishing, keybindings, plugins)
 registerBuiltinSettings({
   getFontSize: () => {
     const v = document.documentElement.style.getPropertyValue('--hd-font-size-editor');
@@ -605,6 +175,8 @@ registerBuiltinSettings({
   setFontSize: (s) => {
     document.documentElement.style.setProperty('--hd-font-size-editor', `${s}px`);
   },
+  themeRegistry,
+  pluginManager,
 });
 // 2. AI Assistant plugin (depends on provider plugins already being registered via import)
 registerAiAssistantPlugin();
@@ -804,7 +376,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    applyTheme(themeKeyToApply);
+    applyTheme(themeKeyToApply, { registry: themeRegistry });
   }, [themeKeyToApply]);
 
   useEffect(() => {
@@ -1570,8 +1142,8 @@ export function App() {
       return;
     }
 
-    const sourceTextarea = document.querySelector('textarea.hyperdoc-editor-source');
-    const visualScrollContainer = document.querySelector('.hyperdoc-editor-scroll-container');
+    const sourceTextarea = document.querySelector('textarea.rorschach-editor-source');
+    const visualScrollContainer = document.querySelector('.rorschach-editor-scroll-container');
 
     setTabs((currentTabs) => {
       const currentTab = currentTabs[filePath];
@@ -2190,6 +1762,27 @@ export function App() {
         return;
       }
 
+      // PDF: use browser print dialog (Save as PDF) for proper formatted output
+      if (format === 'pdf') {
+        setExportState({
+          isExporting: true,
+          format,
+          progress: 50,
+          message: 'Opening print dialog — choose "Save as PDF" to export...',
+          isError: false
+        });
+        window.print();
+        setExportState({
+          isExporting: false,
+          format,
+          progress: 100,
+          message: 'PDF export completed via print dialog.',
+          isError: false
+        });
+        setLastAction('PDF exported via print dialog.');
+        return;
+      }
+
       setExportState({
         isExporting: true,
         format,
@@ -2259,27 +1852,6 @@ export function App() {
     },
     [activeFilePath, activeRepo, tabs]
   );
-
-  const handleCheckForUpdates = useCallback(async () => {
-    try {
-      const message = await gitClient.checkForUpdates();
-      setLastAction(message);
-      setExportState((current) => ({
-        ...current,
-        message,
-        isError: false
-      }));
-      void notifyUser(message);
-    } catch (error) {
-      const message = `Update check failed: ${summarizeError(error)}`;
-      setLastAction(message);
-      setExportState((current) => ({
-        ...current,
-        message,
-        isError: true
-      }));
-    }
-  }, []);
 
   const requestDirtyCloseDecision = useCallback((dirtyTabs: string[]): Promise<DirtyCloseDecision> => {
     setDirtyClosePromptState({
@@ -2400,7 +1972,7 @@ export function App() {
 
     let unlistenMenuEvents: (() => void) | null = null;
 
-    void listen<MenuActionPayload>('hyperdoc://menu', (event) => {
+    void listen<MenuActionPayload>('rorschach://menu', (event) => {
       const action = event.payload?.action ?? '';
       if (action === 'export-html') {
         void handleExport('html');
@@ -2412,9 +1984,6 @@ export function App() {
         return;
       }
 
-      if (action === 'check-updates') {
-        void handleCheckForUpdates();
-      }
     })
       .then((unlisten) => {
         unlistenMenuEvents = unlisten;
@@ -2428,7 +1997,30 @@ export function App() {
         unlistenMenuEvents();
       }
     };
-  }, [handleCheckForUpdates, handleExport]);
+  }, [handleExport]);
+
+  // Listen for file-open events from OS file associations
+  useEffect(() => {
+    if (!shouldUseTauriRuntime()) return;
+
+    let unlistenFileOpen: (() => void) | null = null;
+
+    void listen<string[]>('rorschach://file-open', (event) => {
+      const paths = event.payload ?? [];
+      if (paths.length > 0) {
+        // Open the first file's parent directory as a repo, then navigate to the file
+        const filePath = paths[0];
+        const repoPath = filePath.substring(0, filePath.lastIndexOf('/'));
+        if (repoPath) {
+          navigate(`/workspace?path=${encodeURIComponent(repoPath)}&file=${encodeURIComponent(filePath)}`);
+        }
+      }
+    })
+      .then((unlisten) => { unlistenFileOpen = unlisten; })
+      .catch(() => { /* non-Tauri runtime */ });
+
+    return () => { unlistenFileOpen?.(); };
+  }, [navigate]);
 
   if (route.kind === 'welcome') {
     return (
@@ -2449,8 +2041,8 @@ export function App() {
         <main className="welcome-layout">
           <h1>Collaboration endpoint missing</h1>
           <p className="panel-state panel-state-error">
-            Missing <code>HYPERDOC_COLLAB_URL</code>. Start dev with{' '}
-            <code>HYPERDOC_COLLAB_URL=ws://127.0.0.1:1234 npm run dev</code>.
+            Missing <code>RORSCHACH_COLLAB_URL</code>. Start dev with{' '}
+            <code>RORSCHACH_COLLAB_URL=ws://127.0.0.1:1234 npm run dev</code>.
           </p>
           <button type="button" className="button-secondary" onClick={() => navigate('/welcome', true)}>
             Return to welcome
@@ -2551,12 +2143,13 @@ export function App() {
 
   if (route.kind === 'settings') {
     const selectedThemeKey = themePreviewKey ?? activeRepoThemeOverride ?? systemThemeKey;
+    const allThemes = themeRegistry.getAllThemes();
     const selectedTheme =
-      getThemeByKey(selectedThemeKey) ?? getThemeByKey(SAFE_DEFAULT_THEME_KEY) ?? THEMES[0];
+      themeRegistry.getThemeByKey(selectedThemeKey) ?? getThemeByKey(SAFE_DEFAULT_THEME_KEY) ?? THEMES[0];
     const overrideTheme =
-      activeRepoThemeOverride !== null ? getThemeByKey(activeRepoThemeOverride) : null;
+      activeRepoThemeOverride !== null ? themeRegistry.getThemeByKey(activeRepoThemeOverride) : null;
     const systemTheme =
-      getThemeByKey(systemThemeKey) ?? getThemeByKey(SAFE_DEFAULT_THEME_KEY) ?? THEMES[0];
+      themeRegistry.getThemeByKey(systemThemeKey) ?? getThemeByKey(SAFE_DEFAULT_THEME_KEY) ?? THEMES[0];
 
     return (
       <main className="workspace-layout">
@@ -2604,7 +2197,7 @@ export function App() {
           ) : null}
 
           <div className="theme-grid" role="radiogroup" aria-label="Theme presets">
-            {THEMES.map((theme) => {
+            {allThemes.map((theme) => {
               const selected = selectedTheme.key === theme.key;
               return (
                 <label
@@ -2633,6 +2226,12 @@ export function App() {
               Use system default
             </button>
           </div>
+
+          <ThemeInstaller
+            registry={themeRegistry}
+            currentThemeKey={selectedThemeKey}
+            onPreview={handlePreviewThemeSelection}
+          />
 
           <h2>Editing Mode</h2>
           <p>Choose the default editing workflow for this repository.</p>
@@ -2870,7 +2469,7 @@ export function App() {
             )}
             {activeFilePath && !isSettingsOpen && (
               <SelectionToolbar
-                containerSelector=".hyperdoc-editor-content"
+                containerSelector=".rorschach-editor-content"
                 markdown={activeTab?.markdown ?? ''}
                 onReplaceSelection={(replacement) => {
                   const sel = window.getSelection();

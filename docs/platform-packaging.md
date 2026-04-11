@@ -1,12 +1,12 @@
 # Platform Packaging and Signing
 
-Hyperdoc desktop packaging is configured through [`apps/desktop/src-tauri/tauri.conf.json`](../apps/desktop/src-tauri/tauri.conf.json).
+rorschach.md desktop packaging is configured through [`apps/desktop/src-tauri/tauri.conf.json`](../apps/desktop/src-tauri/tauri.conf.json).
 
 ## Configured bundle outputs
 
 - macOS: `.app` and `.dmg`
 - Windows: `.msi` and `.exe` (NSIS)
-- File associations: `.md` opens in Hyperdoc (registered by Tauri bundle metadata)
+- File associations: `.md` opens in rorschach.md (registered by Tauri bundle metadata)
 
 ## Local packaging commands
 
