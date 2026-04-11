@@ -6,4 +6,23 @@ test-results/
 apps/desktop/src-tauri/target/
 target/
 .DS_Store
-apps/desktop/src-tauri/~/
+
+# Agent logs
+.ralph/
+
+# Secrets / credentials
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# IDE
+.idea/
+.vscode/
+
+# Build artifacts
+*.dmg
+*.msi
+*.app
