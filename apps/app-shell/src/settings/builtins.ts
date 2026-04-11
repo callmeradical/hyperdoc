@@ -77,7 +77,7 @@ export function registerBuiltinSettings(bindings: BuiltinSettingsBindings): void
   // ── Categories ──
   registerCategory({ id: 'appearance', label: 'Appearance', icon: '\uD83C\uDFA8', order: 1 });
   registerCategory({ id: 'editor', label: 'Editor', icon: '\u270E', order: 2 });
-  registerCategory({ id: 'publishing', label: 'Publishing', icon: '\uD83D\uDE80', order: 3 });
+  // NOTE: 'publishing' category registered by Publish plugin
   registerCategory({ id: 'keybindings', label: 'Keybindings', icon: '\u2328', order: 4 });
   // NOTE: 'ai' category is registered by the AI Assistant plugin (ai-assistant-plugin.ts)
 
@@ -125,18 +125,7 @@ export function registerBuiltinSettings(bindings: BuiltinSettingsBindings): void
     }
   });
 
-  // ── Core: Publishing ──
-
-  registerSetting({
-    id: 'publishing.target',
-    label: 'Target Repository',
-    description: 'Git repository path where published documents are committed',
-    category: 'publishing',
-    type: 'text',
-    placeholder: '/path/to/target-repo',
-    getValue: () => getCoreValue('publishing.target'),
-    setValue: (v) => setCoreValue('publishing.target', v)
-  });
+  // NOTE: Publishing settings are registered by the Publish plugin (publish-plugin.ts)
 
   // ── Keybindings ──
 
@@ -175,7 +164,7 @@ export function registerBuiltinSettings(bindings: BuiltinSettingsBindings): void
 
   // ── FAB actions ──
 
-  registerFabAction({ id: 'publish', label: 'Publish', icon: '\u25B2', order: 1, accent: true, handler: () => {} });
+  // NOTE: 'publish' FAB action is registered by the Publish plugin (publish-plugin.ts)
   // NOTE: 'ai-assistant' FAB action is registered by the AI Assistant plugin
   registerFabAction({ id: 'export-pdf', label: 'Export PDF', icon: '\uD83D\uDCC4', order: 4, handler: () => {} });
   registerFabAction({ id: 'version-history', label: 'Version History', icon: '\uD83D\uDD51', order: 5, handler: () => {} });

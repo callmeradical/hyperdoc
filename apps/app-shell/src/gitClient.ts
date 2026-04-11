@@ -140,7 +140,15 @@ export interface GitClient {
     filePathHint: string,
     format: ExportFormat
   ): Promise<ExportDocumentResponse>;
+  pickFolder(): Promise<string | null>;
+  detectSshKeys(): Promise<SshKeyStatus>;
   checkForUpdates(): Promise<string>;
+}
+
+export interface SshKeyStatus {
+  hasKeys: boolean;
+  keyPaths: string[];
+  hasAgent: boolean;
 }
 
 interface RawRepoInfo {
@@ -531,6 +539,15 @@ function createTauriClient(): GitClient {
           format
         })
       );
+    },
+
+    async pickFolder() {
+      return invokeCommand<string | null>('pick_folder', {});
+    },
+
+    async detectSshKeys(): Promise<SshKeyStatus> {
+      const raw = await invokeCommand<{ has_keys: boolean; key_paths: string[]; has_agent: boolean }>('detect_ssh_keys', {});
+      return { hasKeys: raw.has_keys, keyPaths: raw.key_paths, hasAgent: raw.has_agent };
     },
 
     async checkForUpdates() {
@@ -1077,6 +1094,14 @@ function createMockClient(): GitClient {
         format: normalizedFormat,
         cancelled: false
       };
+    },
+
+    async pickFolder() {
+      return prompt('Enter folder path (mock mode):') || null;
+    },
+
+    async detectSshKeys(): Promise<SshKeyStatus> {
+      return { hasKeys: false, keyPaths: [], hasAgent: false };
     },
 
     async checkForUpdates() {

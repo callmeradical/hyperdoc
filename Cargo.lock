@@ -3202,6 +3202,7 @@ dependencies = [
 name = "rorschach-md"
 version = "0.1.0"
 dependencies = [
+ "dirs",
  "git2",
  "pulldown-cmark",
  "rfd",

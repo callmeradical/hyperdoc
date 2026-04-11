@@ -549,6 +549,7 @@ pub fn repo_push(repo_path: &str) -> Result<RepoPushResponse, String> {
     let rejected_reason: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let callback_rejected_reason = Arc::clone(&rejected_reason);
     let mut callbacks = git2::RemoteCallbacks::new();
+    callbacks.credentials(ssh_credentials_callback);
     callbacks.push_update_reference(move |reference, status| {
         if let Some(reason) = status {
             if let Ok(mut slot) = callback_rejected_reason.lock() {
@@ -1199,6 +1200,73 @@ fn repo_signature(repo: &Repository) -> Result<Signature<'_>, String> {
         Ok(signature) => Ok(signature),
         Err(_) => Signature::now("rorschach.md", "rorschach@local").map_err(stringify_error),
     }
+}
+
+// ── SSH key detection ──
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SshKeyStatus {
+    pub has_keys: bool,
+    pub key_paths: Vec<String>,
+    pub has_agent: bool,
+}
+
+pub fn detect_ssh_keys() -> Result<SshKeyStatus, String> {
+    let home = dirs::home_dir().ok_or_else(|| "Unable to determine home directory".to_string())?;
+    let ssh_dir = home.join(".ssh");
+
+    let key_names = ["id_ed25519", "id_rsa", "id_ecdsa"];
+    let mut key_paths: Vec<String> = Vec::new();
+
+    for name in &key_names {
+        let key_path = ssh_dir.join(name);
+        if key_path.exists() {
+            key_paths.push(key_path.to_string_lossy().into_owned());
+        }
+    }
+
+    let has_agent = std::env::var("SSH_AUTH_SOCK").is_ok();
+
+    Ok(SshKeyStatus {
+        has_keys: !key_paths.is_empty(),
+        key_paths,
+        has_agent,
+    })
+}
+
+fn ssh_credentials_callback(
+    _url: &str,
+    username_from_url: Option<&str>,
+    allowed_types: git2::CredentialType,
+) -> Result<git2::Cred, git2::Error> {
+    let username = username_from_url.unwrap_or("git");
+
+    if allowed_types.contains(git2::CredentialType::SSH_KEY) {
+        // Try ssh-agent first
+        if let Ok(cred) = git2::Cred::ssh_key_from_agent(username) {
+            return Ok(cred);
+        }
+
+        // Fall back to key files
+        let home = dirs::home_dir().unwrap_or_default();
+        let key_names = ["id_ed25519", "id_rsa", "id_ecdsa"];
+        for name in &key_names {
+            let private_key = home.join(".ssh").join(name);
+            if private_key.exists() {
+                let public_key = home.join(".ssh").join(format!("{name}.pub"));
+                let pub_path = if public_key.exists() { Some(public_key.as_path()) } else { None };
+                if let Ok(cred) = git2::Cred::ssh_key(username, pub_path, &private_key, None) {
+                    return Ok(cred);
+                }
+            }
+        }
+    }
+
+    if allowed_types.contains(git2::CredentialType::DEFAULT) {
+        return git2::Cred::default();
+    }
+
+    Err(git2::Error::from_str("No suitable SSH credentials found"))
 }
 
 fn format_author(name: Option<&str>, email: Option<&str>) -> String {

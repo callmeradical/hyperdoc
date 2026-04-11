@@ -12,6 +12,13 @@ export interface PublishConfig {
   targetRepoPath: string;
 }
 
+export interface ProjectPublishConfig {
+  targetRepoPath: string;
+  subfolder: string;
+}
+
+export type ProjectPublishConfigMap = Record<string, ProjectPublishConfig>;
+
 export interface PublishRecord {
   publishedAt: number;
   commitHash: string;
@@ -25,6 +32,7 @@ const REPO_REGISTRY_KEY = 'rorschach.repo-registry.v1';
 const REPO_THEME_OVERRIDES_KEY = 'rorschach.repo-theme-overrides.v1';
 const REPO_EDITOR_MODE_OVERRIDES_KEY = 'rorschach.repo-editor-mode-overrides.v1';
 const PUBLISH_CONFIG_KEY = 'rorschach.publish-config.v1';
+const PROJECT_PUBLISH_CONFIG_KEY = 'rorschach.project-publish-config.v1';
 const PUBLISH_STATUS_KEY = 'rorschach.publish-status.v1';
 
 // ── Repo registry ──
@@ -97,6 +105,44 @@ export function readPublishStatus(): PublishStatusMap {
   } catch {
     return {};
   }
+}
+
+// ── Per-project publish config ──
+
+export function readProjectPublishConfigs(): ProjectPublishConfigMap {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(PROJECT_PUBLISH_CONFIG_KEY);
+    if (!raw) {
+      // Migrate from global config if it exists
+      const globalConfig = readPublishConfig();
+      if (globalConfig) {
+        return { _default: { targetRepoPath: globalConfig.targetRepoPath, subfolder: 'docs/' } };
+      }
+      return {};
+    }
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const result: ProjectPublishConfigMap = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (
+        value &&
+        typeof value === 'object' &&
+        typeof (value as ProjectPublishConfig).targetRepoPath === 'string' &&
+        typeof (value as ProjectPublishConfig).subfolder === 'string'
+      ) {
+        result[key] = value as ProjectPublishConfig;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+export function writeProjectPublishConfigs(configs: ProjectPublishConfigMap): void {
+  if (typeof window === 'undefined') return;
+  window.localStorage.setItem(PROJECT_PUBLISH_CONFIG_KEY, JSON.stringify(configs));
 }
 
 export function writePublishStatus(status: PublishStatusMap): void {

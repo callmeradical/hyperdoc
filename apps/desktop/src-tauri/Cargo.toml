@@ -12,6 +12,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+dirs = "6"
 git2 = "0.20"
 pulldown-cmark = "0.13"
 rfd = "0.15"

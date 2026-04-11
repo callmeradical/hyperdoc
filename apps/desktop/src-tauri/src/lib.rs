@@ -171,6 +171,19 @@ fn export_document(
 }
 
 #[tauri::command]
+fn pick_folder() -> Result<Option<String>, String> {
+    Ok(rfd::FileDialog::new()
+        .set_title("Choose project repository")
+        .pick_folder()
+        .map(|p| p.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+fn detect_ssh_keys() -> Result<git_layer::SshKeyStatus, String> {
+    git_layer::detect_ssh_keys()
+}
+
+#[tauri::command]
 fn check_for_updates() -> String {
     "Auto-update integration point is configured. Set updater endpoints + signing keys in release CI to enable update checks."
         .to_string()
@@ -296,6 +309,8 @@ pub fn run() {
             repo_file_log,
             repo_file_diff,
             export_document,
+            pick_folder,
+            detect_ssh_keys,
             check_for_updates
         ])
         .build(tauri::generate_context!())

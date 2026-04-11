@@ -15,6 +15,8 @@ import {
   THEMES
 } from '@rorschach/themes';
 import { ThemeInstaller } from './settings/ThemeInstaller';
+import { PublishDrawer } from './publish/PublishDrawer';
+import { registerPublishPlugin } from './publish/publish-plugin';
 import { createPluginManager } from '@rorschach/editor/src/plugin-manager';
 import { createMathPlugin } from '@rorschach/plugin-math';
 import { createCodeBlockPlugin } from '@rorschach/plugin-code-block';
@@ -23,11 +25,9 @@ import { createMermaidPlugin } from '@rorschach/plugin-mermaid';
 import { createFrontMatterPlugin } from '@rorschach/plugin-frontmatter';
 import { parseRoute, buildWorkspacePath } from './routing';
 import {
-  type RepoRegistryEntry, type PublishConfig, type PublishStatusMap,
+  type RepoRegistryEntry,
   type RepoThemeOverrides, type RepoEditorModeOverrides,
   readRepoRegistry, writeRepoRegistry,
-  readPublishConfig, writePublishConfig,
-  readPublishStatus, writePublishStatus,
   readRepoThemeOverrides, writeRepoThemeOverrides,
   readRepoEditorModeOverrides, writeRepoEditorModeOverrides,
   upsertRepoEntry,
@@ -57,7 +57,6 @@ import { SidebarFileTree, type FilePreview } from './components/SidebarFileTree'
 import {
   readDocumentStatusMap,
   writeDocumentStatusMap,
-  DOCUMENT_STATUS_OPTIONS,
   type DocumentStatus
 } from './documentStatus';
 import { StatusBar } from './components/StatusBar';
@@ -180,6 +179,8 @@ registerBuiltinSettings({
 });
 // 2. AI Assistant plugin (depends on provider plugins already being registered via import)
 registerAiAssistantPlugin();
+// 3. Publish plugin
+registerPublishPlugin();
 
 export function App() {
   const [pathname, setPathname] = useState(initialPathname);
@@ -202,11 +203,7 @@ export function App() {
     return v ? parseInt(v, 10) : 17;
   });
   const [filePreviews, setFilePreviews] = useState<FilePreview[]>([]);
-  const [publishConfig, setPublishConfig] = useState<PublishConfig | null>(readPublishConfig);
-  const [publishStatus, setPublishStatus] = useState<PublishStatusMap>(readPublishStatus);
   const [documentStatusMap, setDocumentStatusMap] = useState<Record<string, DocumentStatus>>(readDocumentStatusMap);
-  const [publishCommitMessage, setPublishCommitMessage] = useState('');
-  const [isPublishing, setIsPublishing] = useState(false);
   const [isNewDocDialogOpen, setIsNewDocDialogOpen] = useState(false);
   const [newDocFileName, setNewDocFileName] = useState('');
   const [newDocTargetProject, setNewDocTargetProject] = useState<string | null>(null);
@@ -216,7 +213,6 @@ export function App() {
   const [moveTarget, setMoveTarget] = useState<string | null>(null);
   const [moveDestination, setMoveDestination] = useState('');
   const [newFolderName, setNewFolderName] = useState('');
-  const [publishSettingsPath, setPublishSettingsPath] = useState('');
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isKeybindingsOpen, setIsKeybindingsOpen] = useState(false);
@@ -915,14 +911,8 @@ export function App() {
 
 
   const handleToggleDrawer = useCallback(() => {
-    setIsDrawerOpen((open) => {
-      if (!open) {
-        setPublishCommitMessage('');
-        setPublishSettingsPath(publishConfig?.targetRepoPath ?? '');
-      }
-      return !open;
-    });
-  }, [publishConfig]);
+    setIsDrawerOpen((open) => !open);
+  }, []);
 
   const handleDeleteDocument = useCallback(async () => {
     if (!activeRepo || !activeFilePath) return;
@@ -1069,73 +1059,6 @@ export function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeFilePath, handleDeleteDocument]);
-
-  const handleConfirmPublish = useCallback(async () => {
-    if (!publishConfig || !activeRepo || !activeFilePath) return;
-    const message = publishCommitMessage.trim();
-    if (!message) return;
-
-    setIsPublishing(true);
-    try {
-      // Read the current markdown from the active tab
-      const markdown = tabs[activeFilePath]?.markdown ?? '';
-
-      // Save to draft store first
-      await gitClient.fileWrite(activeRepo.rootPath, activeFilePath, markdown);
-
-      // Open or init the target repo
-      let targetRepo: RepoInfo;
-      try {
-        targetRepo = await gitClient.repoOpen(publishConfig.targetRepoPath);
-      } catch {
-        targetRepo = await gitClient.repoInit(publishConfig.targetRepoPath);
-      }
-
-      // Write the file to the target repo and commit
-      await gitClient.fileWrite(targetRepo.rootPath, activeFilePath, markdown);
-      const commit = await gitClient.repoCommit(targetRepo.rootPath, message);
-
-      // Track published status
-      const nextStatus = {
-        ...publishStatus,
-        [activeFilePath]: {
-          publishedAt: Date.now(),
-          commitHash: commit.hash
-        }
-      };
-      setPublishStatus(nextStatus);
-      writePublishStatus(nextStatus);
-
-      // Auto-advance document status
-      handleSetDocumentStatus(activeFilePath, 'published');
-      setLastAction(`Published "${activeFilePath}" to ${publishConfig.targetRepoPath}`);
-      setIsDrawerOpen(false);
-      setPublishCommitMessage('');
-    } catch (error) {
-      setLastAction(`Publish failed: ${summarizeError(error)}`);
-    } finally {
-      setIsPublishing(false);
-    }
-  }, [publishConfig, activeRepo, activeFilePath, publishCommitMessage, tabs, publishStatus, handleSetDocumentStatus]);
-
-  const handleSavePublishSettings = useCallback(async () => {
-    const path = publishSettingsPath.trim();
-    if (!path) return;
-
-    try {
-      try {
-        await gitClient.repoOpen(path);
-      } catch {
-        await gitClient.repoInit(path);
-      }
-      const config: PublishConfig = { targetRepoPath: path };
-      writePublishConfig(config);
-      setPublishConfig(config);
-      setLastAction(`Publish target set to ${path}`);
-    } catch (error) {
-      setLastAction(`Invalid publish target: ${summarizeError(error)}`);
-    }
-  }, [publishSettingsPath]);
 
   const syncTabViewStateFromDom = useCallback((filePath: string | null) => {
     if (!filePath || typeof document === 'undefined') {
@@ -2526,80 +2449,25 @@ export function App() {
           </div>
         </section>
 
-        {isDrawerOpen && (
-          <div className="publish-overlay">
-            <div className="publish-panel">
-              {/* Status */}
-              {activeFilePath && (
-                <div className="publish-status-row">
-                  {DOCUMENT_STATUS_OPTIONS.map((opt) => {
-                    const currentStatus = documentStatusMap[activeFilePath] ?? 'draft';
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        className={`drawer-status-btn${currentStatus === opt.value ? ' drawer-status-btn-active' : ''}`}
-                        onClick={() => handleSetDocumentStatus(activeFilePath, opt.value)}
-                      >
-                        <span className="status-dot" style={{ background: opt.cssColor }} />
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Target config */}
-              <div className="publish-config-row">
-                <input
-                  className="publish-bar-input"
-                  type="text"
-                  value={publishSettingsPath}
-                  onChange={(e) => setPublishSettingsPath(e.target.value)}
-                  placeholder={publishConfig ? publishConfig.targetRepoPath : 'Set target repo path...'}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && publishSettingsPath.trim()) void handleSavePublishSettings(); if (e.key === 'Escape') setIsDrawerOpen(false); }}
-                />
-                <button type="button" className="publish-bar-action" onClick={() => void handleSavePublishSettings()} disabled={!publishSettingsPath.trim()}>
-                  {publishConfig ? 'Update' : 'Save'}
-                </button>
-              </div>
-
-              {/* Publish action */}
-              {activeFilePath && publishConfig && (
-                <div className="publish-commit-row">
-                  <input
-                    className="publish-bar-input"
-                    type="text"
-                    value={publishCommitMessage}
-                    onChange={(e) => setPublishCommitMessage(e.target.value)}
-                    placeholder="Describe this document's purpose..."
-                    autoFocus
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && publishCommitMessage.trim()) void handleConfirmPublish();
-                      if (e.key === 'Escape') setIsDrawerOpen(false);
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="publish-bar-send"
-                    onClick={() => void handleConfirmPublish()}
-                    disabled={isPublishing || !publishCommitMessage.trim()}
-                  >
-                    {isPublishing ? 'Publishing...' : 'Publish ↵'}
-                  </button>
-                </div>
-              )}
-
-              {!activeFilePath && (
-                <span className="publish-bar-hint">Select a document first</span>
-              )}
-
-              <button type="button" className="publish-bar-dismiss" onClick={() => setIsDrawerOpen(false)}>
-                Esc to close
-              </button>
-            </div>
-          </div>
-        )}
+        <PublishDrawer
+          isOpen={isDrawerOpen}
+          documentPath={activeFilePath}
+          markdown={tabs[activeFilePath ?? '']?.markdown ?? ''}
+          onClose={() => setIsDrawerOpen(false)}
+          onMarkdownChange={(md) => {
+            if (activeFilePath) {
+              setTabs((current) => ({
+                ...current,
+                [activeFilePath]: { ...current[activeFilePath], markdown: md, isDirty: true },
+              }));
+            }
+          }}
+          onSave={(md) => {
+            if (activeRepo && activeFilePath) {
+              void saveTabMarkdown(activeRepo.rootPath, activeFilePath, md, false);
+            }
+          }}
+        />
       </div>
 
       <StatusBar
