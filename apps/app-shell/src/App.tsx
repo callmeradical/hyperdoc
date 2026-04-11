@@ -19,7 +19,9 @@ import { PrdScoreMargin } from './components/PrdScoreMargin';
 import { PrdScorePanel } from './components/PrdScorePanel';
 import { TableOfContents } from './components/TableOfContents';
 import { SelectionToolbar } from './components/SelectionToolbar';
-import { SettingsView } from './components/SettingsView';
+import { SettingsPanel } from './settings/SettingsPanel';
+import { registerBuiltinSettings } from './settings/builtins';
+import { loadBuiltinProviders } from './agent/provider-plugins';
 import { BranchSwitcher } from './components/BranchSwitcher';
 import { CommitList } from './components/CommitList';
 import { DiffViewer } from './components/DiffViewer';
@@ -32,7 +34,6 @@ import {
   type DocumentStatus
 } from './documentStatus';
 import { StatusBar } from './components/StatusBar';
-import { getApiKey as getAiApiKey, setApiKey as setAiApiKey } from './aiClient';
 import { buildFileTreeIndex, groupFileTreeByProject } from './workspaceFileTree';
 import { TabBar } from './components/TabBar';
 import {
@@ -590,6 +591,24 @@ async function notifyUser(message: string): Promise<void> {
     new window.Notification('rorschach.md', { body: message });
   }
 }
+
+// Initialize plugin system (module-level, runs once)
+loadBuiltinProviders();
+registerBuiltinSettings({
+  getTheme: () => document.documentElement.getAttribute('data-theme') ?? 'dark',
+  setTheme: (t) => document.documentElement.setAttribute('data-theme', t),
+  getFontSize: () => {
+    const v = document.documentElement.style.getPropertyValue('--hd-font-size-editor');
+    return v ? parseInt(v, 10) : 17;
+  },
+  setFontSize: (s) => document.documentElement.style.setProperty('--hd-font-size-editor', `${s}px`),
+  getPublishTarget: () => {
+    try { const r = localStorage.getItem('rorschach.publish-config.v1'); return r ? JSON.parse(r).targetRepoPath ?? '' : ''; } catch { return ''; }
+  },
+  setPublishTarget: (p) => {
+    localStorage.setItem('rorschach.publish-config.v1', JSON.stringify({ targetRepoPath: p }));
+  }
+});
 
 export function App() {
   const [pathname, setPathname] = useState(initialPathname);
@@ -1433,6 +1452,12 @@ export function App() {
       if (meta && e.key === 'Backspace' && activeFilePath) {
         e.preventDefault();
         void handleDeleteDocument();
+      }
+
+      // Cmd+, → open settings
+      if (meta && e.key === ',') {
+        e.preventDefault();
+        setIsSettingsOpen((o) => !o);
       }
 
       // Cmd+= / Cmd++ → increase font size
@@ -2799,31 +2824,7 @@ export function App() {
           ) : null}
           <div className="editor-area">
             {isSettingsOpen ? (
-              <SettingsView
-                values={{
-                  theme: isDarkMode ? 'dark' : 'light',
-                  editorFontSize,
-                  publishTarget: publishConfig?.targetRepoPath ?? '',
-                  anthropicApiKey: getAiApiKey() ?? '',
-                  editorMaxWidth: '60rem',
-                  fontFamily: 'Menlo, monospace'
-                }}
-                onSave={(v) => {
-                  setIsDarkMode(v.theme === 'dark');
-                  setEditorFontSize(v.editorFontSize);
-                  if (v.publishTarget) {
-                    const config = { targetRepoPath: v.publishTarget };
-                    writePublishConfig(config);
-                    setPublishConfig(config);
-                  }
-                  if (v.anthropicApiKey) {
-                    setAiApiKey(v.anthropicApiKey);
-                  }
-                  setLastAction('Settings saved');
-                  setIsSettingsOpen(false);
-                }}
-                onClose={() => setIsSettingsOpen(false)}
-              />
+              <SettingsPanel onClose={() => setIsSettingsOpen(false)} />
             ) : (
             <EditorPane
               filePath={activeFilePath}
