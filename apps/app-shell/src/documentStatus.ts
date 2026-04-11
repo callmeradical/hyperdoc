@@ -1,7 +1,7 @@
 export type DocumentStatus = 'draft' | 'in-review' | 'published';
 
-const DOCUMENT_STATUS_KEY = 'hyperdoc.document-status.v1';
-const LEGACY_PUBLISH_KEY = 'hyperdoc.publish-status.v1';
+const DOCUMENT_STATUS_KEY = 'rorschach.document-status.v1';
+const LEGACY_PUBLISH_KEY = 'rorschach.publish-status.v1';
 
 export interface DocumentStatusOption {
   value: DocumentStatus;

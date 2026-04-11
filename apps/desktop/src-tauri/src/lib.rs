@@ -51,6 +51,11 @@ fn file_read(repo_path: String, file_path: String) -> Result<git_layer::FileRead
 }
 
 #[tauri::command]
+fn file_delete(repo_path: String, file_path: String) -> Result<(), String> {
+    git_layer::file_delete(&repo_path, &file_path)
+}
+
+#[tauri::command]
 fn file_write(
     state: tauri::State<'_, AppState>,
     repo_path: String,
@@ -272,6 +277,7 @@ fn handle_menu_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: tauri:
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_store::Builder::default().build())
         .setup(|app| {
             let app_menu = build_app_menu(app.handle())?;
             app.set_menu(app_menu)?;
@@ -288,6 +294,7 @@ pub fn run() {
             file_read,
             file_write,
             file_write_binary,
+            file_delete,
             repo_status,
             repo_pull,
             repo_push,
@@ -302,7 +309,7 @@ pub fn run() {
             check_for_updates
         ])
         .run(tauri::generate_context!())
-        .expect("failed to run Hyperdoc Tauri application");
+        .expect("failed to run rorschach.md Tauri application");
 }
 
 #[cfg(test)]

@@ -27,6 +27,9 @@ export interface SidebarFileTreeProps {
   onDuplicateDocument?(filePath: string): void;
   onRestoreDocument?(filePath: string): void;
   onPermanentlyDelete?(filePath: string): void;
+  onOpenSettings?(): void;
+  isSettingsOpen?: boolean;
+  onDropDocumentToProject?(filePath: string, targetProject: string): void;
 }
 
 function humanDocName(filePath: string): string {
@@ -71,13 +74,18 @@ function DocItem({
   }, [menuOpen]);
 
   return (
-    <div className={`doc-list-item-wrap${isActive ? ' doc-list-item-wrap-active' : ''}`}>
+    <div
+      className={`doc-list-item-wrap${isActive ? ' doc-list-item-wrap-active' : ''}`}
+      draggable
+      onDragStart={(e) => { e.dataTransfer.setData('text/plain', filePath); e.dataTransfer.effectAllowed = 'move'; }}
+    >
       <button
         type="button"
         className={`doc-list-item${isActive ? ' doc-list-item-active' : ''}`}
         onClick={onClick}
       >
         <span className="doc-list-item-title">
+          <span className="doc-icon" aria-hidden="true">{'\uD83D\uDCC4'}</span>
           {humanDocName(filePath)}
           <span className="status-dot" style={{ background: opt.cssColor }} title={opt.label} />
         </span>
@@ -136,7 +144,8 @@ function ProjectSection({
   onDeleteDocument,
   onRenameDocument,
   onMoveDocument,
-  onDuplicateDocument
+  onDuplicateDocument,
+  onDrop
 }: {
   project: ProjectGroup;
   activeFile: string | null;
@@ -150,14 +159,26 @@ function ProjectSection({
   onRenameDocument?(filePath: string): void;
   onMoveDocument?(filePath: string): void;
   onDuplicateDocument?(filePath: string): void;
+  onDrop?(filePath: string): void;
 }) {
   const docCount = project.documents.length;
+  const [dragOver, setDragOver] = useState(false);
 
   return (
-    <div className="project-section">
+    <div
+      className={`project-section${dragOver ? ' project-section-dragover' : ''}`}
+      onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setDragOver(true); }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        const filePath = e.dataTransfer.getData('text/plain');
+        if (filePath && onDrop) onDrop(filePath);
+      }}
+    >
       <button type="button" className="project-header" onClick={onToggle} aria-expanded={isExpanded}>
         <span className="project-chevron">{isExpanded ? '\u25BE' : '\u25B8'}</span>
-        <span className="project-icon" />
+        <span className="project-icon" aria-hidden="true">{isExpanded ? '\uD83D\uDCC2' : '\uD83D\uDCC1'}</span>
         <span className="project-name">{project.label}</span>
         <span className="project-count">{docCount}</span>
       </button>
@@ -200,6 +221,42 @@ function ProjectSection({
   );
 }
 
+function SidebarAddMenu({ onNewDocument, onNewProject }: { onNewDocument?(): void; onNewProject?(): void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [open]);
+
+  if (!onNewDocument && !onNewProject) return null;
+
+  return (
+    <div className="sidebar-add-menu" ref={ref}>
+      <button type="button" className="sidebar-header-btn" onClick={() => setOpen((o) => !o)} title="New...">{'\u2795'}</button>
+      {open && (
+        <div className="sidebar-add-dropdown">
+          {onNewDocument && (
+            <button type="button" className="sidebar-add-option" onClick={() => { setOpen(false); onNewDocument(); }}>
+              New Document
+            </button>
+          )}
+          {onNewProject && (
+            <button type="button" className="sidebar-add-option" onClick={() => { setOpen(false); onNewProject(); }}>
+              New Project
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SidebarFileTree({
   files,
   activeFile,
@@ -215,7 +272,10 @@ export function SidebarFileTree({
   onMoveDocument,
   onDuplicateDocument,
   onRestoreDocument,
-  onPermanentlyDelete
+  onPermanentlyDelete,
+  onOpenSettings,
+  isSettingsOpen,
+  onDropDocumentToProject
 }: SidebarFileTreeProps) {
   const treeIndex = useMemo(() => buildFileTreeIndex(files), [files]);
   const { projects, uncategorizedDocs, trash } = useMemo(() => groupFileTreeByProject(treeIndex), [treeIndex]);
@@ -263,18 +323,9 @@ export function SidebarFileTree({
     <aside className="doc-sidebar" aria-label="Documents">
       {/* Sidebar header */}
       <div className="sidebar-header">
-        <span className="sidebar-header-label">Hyperdoc</span>
+        <span className="sidebar-header-label">rorschach.md</span>
         <div className="sidebar-header-actions">
-          {onNewProject && (
-            <button type="button" className="sidebar-header-btn" onClick={onNewProject} title="New project">
-              + Project
-            </button>
-          )}
-          {onNewDocument && (
-            <button type="button" className="sidebar-header-btn" onClick={() => onNewDocument()} title="New document">
-              +
-            </button>
-          )}
+          <SidebarAddMenu onNewDocument={onNewDocument ? () => onNewDocument() : undefined} onNewProject={onNewProject} />
         </div>
       </div>
 
@@ -312,6 +363,7 @@ export function SidebarFileTree({
               onRenameDocument={onRenameDocument}
               onMoveDocument={onMoveDocument}
               onDuplicateDocument={onDuplicateDocument}
+              onDrop={onDropDocumentToProject ? (filePath) => onDropDocumentToProject(filePath, project.directoryPath) : undefined}
             />
           ))}
 
@@ -374,6 +426,20 @@ export function SidebarFileTree({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Settings - anchored to bottom */}
+      {onOpenSettings && (
+        <div className="sidebar-footer">
+          <button
+            type="button"
+            className={`sidebar-settings-btn${isSettingsOpen ? ' sidebar-settings-btn-active' : ''}`}
+            onClick={onOpenSettings}
+          >
+            <span className="sidebar-settings-icon">&#9881;</span>
+            <span>Settings</span>
+          </button>
         </div>
       )}
     </aside>

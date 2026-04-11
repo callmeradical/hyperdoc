@@ -424,6 +424,19 @@ pub fn file_write_bytes(
     })
 }
 
+pub fn file_delete(repo_path: &str, file_path: &str) -> Result<(), String> {
+    let repo = Repository::discover(repo_path).map_err(stringify_error)?;
+    let repo_root = repo_root(&repo)?;
+    let target_path = resolve_repo_file_path(&repo_root, file_path)?;
+
+    if target_path.exists() {
+        fs::remove_file(&target_path)
+            .map_err(|error| format!("Failed to delete file {}: {error}", target_path.display()))?;
+    }
+
+    Ok(())
+}
+
 pub fn repo_status(repo_path: &str) -> Result<RepoStatusResponse, String> {
     let repo = Repository::discover(repo_path).map_err(stringify_error)?;
 

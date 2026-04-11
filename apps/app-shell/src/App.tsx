@@ -18,6 +18,8 @@ import { EditorPane } from './components/EditorPane';
 import { PrdScoreMargin } from './components/PrdScoreMargin';
 import { PrdScorePanel } from './components/PrdScorePanel';
 import { TableOfContents } from './components/TableOfContents';
+import { SelectionToolbar } from './components/SelectionToolbar';
+import { SettingsView } from './components/SettingsView';
 import { BranchSwitcher } from './components/BranchSwitcher';
 import { CommitList } from './components/CommitList';
 import { DiffViewer } from './components/DiffViewer';
@@ -30,6 +32,8 @@ import {
   type DocumentStatus
 } from './documentStatus';
 import { StatusBar } from './components/StatusBar';
+import { getApiKey as getAiApiKey, setApiKey as setAiApiKey } from './aiClient';
+import { buildFileTreeIndex, groupFileTreeByProject } from './workspaceFileTree';
 import { TabBar } from './components/TabBar';
 import {
   createWorkspaceTabState,
@@ -134,11 +138,11 @@ interface MenuActionPayload {
   action?: string;
 }
 
-const REPO_REGISTRY_KEY = 'hyperdoc.repo-registry.v1';
-const REPO_THEME_OVERRIDES_KEY = 'hyperdoc.repo-theme-overrides.v1';
-const REPO_EDITOR_MODE_OVERRIDES_KEY = 'hyperdoc.repo-editor-mode-overrides.v1';
-const PUBLISH_CONFIG_KEY = 'hyperdoc.publish-config.v1';
-const PUBLISH_STATUS_KEY = 'hyperdoc.publish-status.v1';
+const REPO_REGISTRY_KEY = 'rorschach.repo-registry.v1';
+const REPO_THEME_OVERRIDES_KEY = 'rorschach.repo-theme-overrides.v1';
+const REPO_EDITOR_MODE_OVERRIDES_KEY = 'rorschach.repo-editor-mode-overrides.v1';
+const PUBLISH_CONFIG_KEY = 'rorschach.publish-config.v1';
+const PUBLISH_STATUS_KEY = 'rorschach.publish-status.v1';
 
 interface PublishConfig {
   targetRepoPath: string;
@@ -150,10 +154,10 @@ interface PublishRecord {
 }
 
 type PublishStatusMap = Record<string, PublishRecord>;
-const STORE_DIR_NAME = '.hyperdocs';
+const STORE_DIR_NAME = '.rorschach';
 const EDITOR_FONT_SIZES = [14, 16, 17, 18, 20, 22, 24];
 const DEFAULT_EDITOR_FONT_SIZE = 17;
-const FALLBACK_STORE_PATH = '/.hyperdocs';
+const FALLBACK_STORE_PATH = '/.rorschach';
 
 async function resolveStorePath(): Promise<string> {
   try {
@@ -573,7 +577,7 @@ async function notifyUser(message: string): Promise<void> {
   }
 
   if (window.Notification.permission === 'granted') {
-    new window.Notification('Hyperdoc', { body: message });
+    new window.Notification('rorschach.md', { body: message });
     return;
   }
 
@@ -583,7 +587,7 @@ async function notifyUser(message: string): Promise<void> {
 
   const permission = await window.Notification.requestPermission();
   if (permission === 'granted') {
-    new window.Notification('Hyperdoc', { body: message });
+    new window.Notification('rorschach.md', { body: message });
   }
 }
 
@@ -621,6 +625,8 @@ export function App() {
   const [newFolderName, setNewFolderName] = useState('');
   const [publishSettingsPath, setPublishSettingsPath] = useState('');
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [triggerAiChat, setTriggerAiChat] = useState(false);
 
   const [repoFilesState, setRepoFilesState] = useState<RepoFilesState>({
     isLoading: false,
@@ -784,6 +790,18 @@ export function App() {
     document.documentElement.style.setProperty('--hd-font-size-editor', `${editorFontSize}px`);
   }, [editorFontSize]);
 
+  // Blur editor when publish drawer is open
+  useEffect(() => {
+    const editorArea = document.querySelector('.editor-area');
+    if (!editorArea) return;
+    if (isDrawerOpen) {
+      editorArea.classList.add('editor-area-blurred');
+    } else {
+      editorArea.classList.remove('editor-area-blurred');
+    }
+    return () => editorArea.classList.remove('editor-area-blurred');
+  }, [isDrawerOpen]);
+
   useEffect(() => {
     if (route.kind !== 'settings') {
       setThemePreviewKey(null);
@@ -808,7 +826,7 @@ export function App() {
     [repoRegistry]
   );
 
-  // Auto-initialize the .hyperdocs store and navigate into it on welcome
+  // Auto-initialize the .rorschach store and navigate into it on welcome
   useEffect(() => {
     if (route.kind !== 'welcome') {
       return;
@@ -1260,6 +1278,8 @@ export function App() {
       await gitClient.fileWrite(activeRepo.rootPath, filePath, `# ${title}\n\n`);
       await refreshRepoFiles(activeRepo.rootPath);
       navigate(buildWorkspacePath(activeRepo.id, filePath));
+      // Auto-open AI chat for new documents
+      setTimeout(() => setTriggerAiChat(true), 300);
     } catch (error) {
       setLastAction(`Failed to create document: ${summarizeError(error)}`);
     } finally {
@@ -1278,19 +1298,27 @@ export function App() {
     if (!slug) return;
 
     try {
-      // Create a starter document inside the project so it's visible
-      const starterPath = `${slug}/untitled.md`;
-      await gitClient.fileWrite(activeRepo.rootPath, starterPath, `# Untitled\n\n`);
+      // Create .gitkeep so the folder exists, then prompt for a new doc
+      await gitClient.fileWrite(activeRepo.rootPath, `${slug}/.gitkeep`, '');
       await refreshRepoFiles(activeRepo.rootPath);
-      navigate(buildWorkspacePath(activeRepo.id, starterPath));
       setLastAction(`Created project "${name}"`);
+      // Open new document dialog inside this project
+      setNewDocFileName('');
+      setNewDocTargetProject(slug);
+      setIsNewDocDialogOpen(true);
     } catch (error) {
       setLastAction(`Failed to create project: ${summarizeError(error)}`);
     } finally {
       setIsNewFolderDialogOpen(false);
       setNewFolderName('');
     }
-  }, [activeRepo, newFolderName, refreshRepoFiles, navigate]);
+  }, [activeRepo, newFolderName, refreshRepoFiles]);
+
+  const handleOpenSettings = useCallback(() => {
+    setIsSettingsOpen(true);
+  }, []);
+
+
 
   const handleToggleDrawer = useCallback(() => {
     setIsDrawerOpen((open) => {
@@ -2520,7 +2548,7 @@ export function App() {
         <section className="settings-panel" aria-label="Repository settings">
           <h2>Theme</h2>
           <p>
-            Hyperdoc follows your OS preference by default. Current system appearance maps to{' '}
+            rorschach.md follows your OS preference by default. Current system appearance maps to{' '}
             <strong>{systemTheme.name}</strong>.
           </p>
 
@@ -2578,7 +2606,7 @@ export function App() {
           {activeEditorModePreference.invalidValue ? (
             <p className="panel-state panel-state-error">
               Unsupported persisted editing mode value <code>{activeEditorModePreference.invalidValue}</code>{' '}
-              was found. Hyperdoc defaulted to <strong>Visual</strong>.
+              was found. rorschach.md defaulted to <strong>Visual</strong>.
             </p>
           ) : null}
 
@@ -2638,7 +2666,7 @@ export function App() {
             onClick={handleToggleSidebar}
             aria-label={isSidebarVisible ? 'Hide sidebar' : 'Show sidebar'}
           >
-            {'\u2630'}
+            {'\u25E7'}
           </button>
         </div>
         <div className="workspace-header-actions">
@@ -2655,8 +2683,7 @@ export function App() {
       </header>
 
       <div className={workspaceContentClassName}>
-        {isSidebarVisible ? (
-          <SidebarFileTree
+        <SidebarFileTree
             files={repoFilesState.files}
             activeFile={activeFilePath}
             isLoading={repoFilesState.isLoading}
@@ -2729,8 +2756,29 @@ export function App() {
                 }
               })();
             }}
+            onOpenSettings={handleOpenSettings}
+            isSettingsOpen={isSettingsOpen}
+            onDropDocumentToProject={(filePath, targetProject) => {
+              void (async () => {
+                if (!activeRepo) return;
+                try {
+                  const fileName = filePath.split('/').pop() ?? filePath;
+                  const newPath = `${targetProject}/${fileName}`;
+                  if (newPath === filePath) return;
+                  const content = await gitClient.fileRead(activeRepo.rootPath, filePath);
+                  await gitClient.fileWrite(activeRepo.rootPath, newPath, content.contents);
+                  await gitClient.fileDelete(activeRepo.rootPath, filePath);
+                  await refreshRepoFiles(activeRepo.rootPath);
+                  if (activeFilePath === filePath) {
+                    navigate(buildWorkspacePath(activeRepo.id, newPath));
+                  }
+                  setLastAction(`Moved to ${targetProject}`);
+                } catch (error) {
+                  setLastAction(`Move failed: ${summarizeError(error)}`);
+                }
+              })();
+            }}
           />
-        ) : null}
 
         <section className="workspace-main">
           <TabBar
@@ -2750,11 +2798,39 @@ export function App() {
             </section>
           ) : null}
           <div className="editor-area">
+            {isSettingsOpen ? (
+              <SettingsView
+                values={{
+                  theme: isDarkMode ? 'dark' : 'light',
+                  editorFontSize,
+                  publishTarget: publishConfig?.targetRepoPath ?? '',
+                  anthropicApiKey: getAiApiKey() ?? '',
+                  editorMaxWidth: '60rem',
+                  fontFamily: 'Menlo, monospace'
+                }}
+                onSave={(v) => {
+                  setIsDarkMode(v.theme === 'dark');
+                  setEditorFontSize(v.editorFontSize);
+                  if (v.publishTarget) {
+                    const config = { targetRepoPath: v.publishTarget };
+                    writePublishConfig(config);
+                    setPublishConfig(config);
+                  }
+                  if (v.anthropicApiKey) {
+                    setAiApiKey(v.anthropicApiKey);
+                  }
+                  setLastAction('Settings saved');
+                  setIsSettingsOpen(false);
+                }}
+                onClose={() => setIsSettingsOpen(false)}
+              />
+            ) : (
             <EditorPane
               filePath={activeFilePath}
               markdown={activeTab?.markdown ?? ''}
               mode={activeEditorMode}
               isLoading={Boolean(activeFilePath) && (activeTab?.isLoading ?? true)}
+
               isSaving={activeTab?.isSaving ?? false}
               errorMessage={activeTab?.errorMessage ?? null}
               viewState={activeTab?.viewState ?? null}
@@ -2769,7 +2845,23 @@ export function App() {
                 </>
               ) : undefined}
             />
-            {activeFilePath && (
+            )}
+            {activeFilePath && !isSettingsOpen && (
+              <SelectionToolbar
+                containerSelector=".hyperdoc-editor-content"
+                markdown={activeTab?.markdown ?? ''}
+                onReplaceSelection={(replacement) => {
+                  const sel = window.getSelection();
+                  if (sel && !sel.isCollapsed) {
+                    const range = sel.getRangeAt(0);
+                    range.deleteContents();
+                    range.insertNode(document.createTextNode(replacement));
+                    sel.removeAllRanges();
+                  }
+                }}
+              />
+            )}
+            {activeFilePath && !isSettingsOpen && (
               <PrdScoreMargin
                 markdown={activeTab?.markdown ?? ''}
                 onPublish={handleToggleDrawer}
@@ -2779,105 +2871,113 @@ export function App() {
                   navigate(`/collab/${encodeURIComponent(roomId)}`);
                 }}
                 onExportPdf={() => void handleExport('pdf')}
+                onInsertContent={(content) => {
+                  if (!activeRepo || !activeFilePath) return;
+                  const current = activeTab?.markdown ?? '';
+                  const newContent = current.trimEnd() + '\n\n' + content;
+                  void gitClient.fileWrite(activeRepo.rootPath, activeFilePath, newContent);
+                  handleEditorMarkdownChange(newContent);
+                }}
+                autoOpenChat={triggerAiChat}
+                onAutoOpenHandled={() => setTriggerAiChat(false)}
+                onReplaceContent={(content) => {
+                  if (!activeRepo || !activeFilePath) return;
+                  void gitClient.fileWrite(activeRepo.rootPath, activeFilePath, content);
+                  handleEditorMarkdownChange(content);
+                }}
+                onReplaceSelection={(find, replacement) => {
+                  if (!activeRepo || !activeFilePath) return;
+                  const current = activeTab?.markdown ?? '';
+                  const newContent = current.replace(find, replacement);
+                  if (newContent !== current) {
+                    void gitClient.fileWrite(activeRepo.rootPath, activeFilePath, newContent);
+                    handleEditorMarkdownChange(newContent);
+                  }
+                }}
+                onSetStatus={(status) => {
+                  if (!activeFilePath) return;
+                  handleSetDocumentStatus(activeFilePath, status as 'draft' | 'in-review' | 'published');
+                }}
+                documentPath={activeFilePath}
+                allDocuments={repoFilesState.files}
               />
             )}
           </div>
         </section>
 
         {isDrawerOpen && (
-          <aside className="publish-drawer" aria-label="Publish">
-            <header className="drawer-header">
-              <h2 className="drawer-title">Publish</h2>
-              <button type="button" className="wlc-btn-ghost" onClick={() => setIsDrawerOpen(false)} aria-label="Close">
-                &times;
-              </button>
-            </header>
+          <div className="publish-overlay">
+            <div className="publish-panel">
+              {/* Status */}
+              {activeFilePath && (
+                <div className="publish-status-row">
+                  {DOCUMENT_STATUS_OPTIONS.map((opt) => {
+                    const currentStatus = documentStatusMap[activeFilePath] ?? 'draft';
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`drawer-status-btn${currentStatus === opt.value ? ' drawer-status-btn-active' : ''}`}
+                        onClick={() => handleSetDocumentStatus(activeFilePath, opt.value)}
+                      >
+                        <span className="status-dot" style={{ background: opt.cssColor }} />
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
-            <div className="drawer-body">
-              <section className="drawer-section">
-                <h3 className="drawer-section-title">Target repository</h3>
-                {publishConfig ? (
-                  <p className="drawer-value">{publishConfig.targetRepoPath}</p>
-                ) : (
-                  <p className="drawer-hint">No target configured</p>
-                )}
-                <div className="drawer-field">
+              {/* Target config */}
+              <div className="publish-config-row">
+                <input
+                  className="publish-bar-input"
+                  type="text"
+                  value={publishSettingsPath}
+                  onChange={(e) => setPublishSettingsPath(e.target.value)}
+                  placeholder={publishConfig ? publishConfig.targetRepoPath : 'Set target repo path...'}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && publishSettingsPath.trim()) void handleSavePublishSettings(); if (e.key === 'Escape') setIsDrawerOpen(false); }}
+                />
+                <button type="button" className="publish-bar-action" onClick={() => void handleSavePublishSettings()} disabled={!publishSettingsPath.trim()}>
+                  {publishConfig ? 'Update' : 'Save'}
+                </button>
+              </div>
+
+              {/* Publish action */}
+              {activeFilePath && publishConfig && (
+                <div className="publish-commit-row">
                   <input
-                    className="wlc-input"
+                    className="publish-bar-input"
                     type="text"
-                    value={publishSettingsPath}
-                    onChange={(e) => setPublishSettingsPath(e.target.value)}
-                    placeholder="/path/to/target-repo"
-                    onKeyDown={(e) => { if (e.key === 'Enter' && publishSettingsPath.trim()) void handleSavePublishSettings(); }}
+                    value={publishCommitMessage}
+                    onChange={(e) => setPublishCommitMessage(e.target.value)}
+                    placeholder="Describe this document's purpose..."
+                    autoFocus
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && publishCommitMessage.trim()) void handleConfirmPublish();
+                      if (e.key === 'Escape') setIsDrawerOpen(false);
+                    }}
                   />
                   <button
                     type="button"
-                    className="wlc-btn-ghost"
-                    onClick={() => void handleSavePublishSettings()}
-                    disabled={!publishSettingsPath.trim()}
-                  >
-                    Save
-                  </button>
-                </div>
-              </section>
-
-              {activeFilePath && (
-                <section className="drawer-section">
-                  <h3 className="drawer-section-title">Status</h3>
-                  <div className="drawer-status-selector">
-                    {DOCUMENT_STATUS_OPTIONS.map((opt) => {
-                      const currentStatus = documentStatusMap[activeFilePath] ?? 'draft';
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          className={`drawer-status-btn${currentStatus === opt.value ? ' drawer-status-btn-active' : ''}`}
-                          onClick={() => handleSetDocumentStatus(activeFilePath, opt.value)}
-                        >
-                          <span className="status-dot" style={{ background: opt.cssColor }} />
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-
-              {activeFilePath && publishConfig && (
-                <section className="drawer-section">
-                  <h3 className="drawer-section-title">Publish to repository</h3>
-                  <p className="drawer-file-name">{activeFilePath}</p>
-                  {publishStatus[activeFilePath] && (
-                    <p className="drawer-published-at">
-                      Last published {new Date(publishStatus[activeFilePath].publishedAt).toLocaleDateString()}
-                    </p>
-                  )}
-                  <div className="drawer-field">
-                    <input
-                      className="wlc-input"
-                      type="text"
-                      value={publishCommitMessage}
-                      onChange={(e) => setPublishCommitMessage(e.target.value)}
-                      placeholder="Purpose of this document..."
-                      onKeyDown={(e) => { if (e.key === 'Enter' && publishCommitMessage.trim()) void handleConfirmPublish(); }}
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    className="wlc-btn-primary drawer-publish-btn"
+                    className="publish-bar-send"
                     onClick={() => void handleConfirmPublish()}
                     disabled={isPublishing || !publishCommitMessage.trim()}
                   >
-                    {isPublishing ? 'Publishing...' : 'Publish'}
+                    {isPublishing ? 'Publishing...' : 'Publish ↵'}
                   </button>
-                </section>
+                </div>
               )}
 
-              {!activeFilePath && publishConfig && (
-                <p className="drawer-hint">Select a document to publish.</p>
+              {!activeFilePath && (
+                <span className="publish-bar-hint">Select a document first</span>
               )}
+
+              <button type="button" className="publish-bar-dismiss" onClick={() => setIsDrawerOpen(false)}>
+                Esc to close
+              </button>
             </div>
-          </aside>
+          </div>
         )}
       </div>
 
@@ -2894,7 +2994,7 @@ export function App() {
       {dirtyClosePromptState.isOpen ? (
         <section className="dialog-surface" role="dialog" aria-modal="true" aria-label="Unsaved tabs">
           <h2>Unsaved tabs detected</h2>
-          <p>Select how Hyperdoc should handle unsaved changes before closing.</p>
+          <p>Select how rorschach.md should handle unsaved changes before closing.</p>
           <ul className="dirty-tab-list">
             {dirtyClosePromptState.dirtyTabs.map((filePath) => (
               <li key={filePath}>{filePath}</li>
@@ -2922,37 +3022,53 @@ export function App() {
         </section>
       ) : null}
 
-      {isNewDocDialogOpen && (
-        <div className="dialog-overlay">
-          <section className="dialog-surface" role="dialog" aria-modal="true" aria-label="New document">
-            <h2>{newDocTargetProject ? `New document in ${newDocTargetProject.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}` : 'New document'}</h2>
-            <label className="wlc-label" htmlFor="new-doc-name">File name</label>
-            <input
-              id="new-doc-name"
-              className="wlc-input"
-              type="text"
-              value={newDocFileName}
-              onChange={(e) => setNewDocFileName(e.target.value)}
-              placeholder="my-document.md"
-              autoFocus
-              onKeyDown={(e) => { if (e.key === 'Enter' && newDocFileName.trim()) void handleNewDocument(); }}
-            />
-            <div className="dialog-actions">
-              <button
-                type="button"
-                className="wlc-btn-primary"
-                onClick={() => void handleNewDocument()}
-                disabled={!newDocFileName.trim()}
+      {isNewDocDialogOpen && (() => {
+        const treeIdx = buildFileTreeIndex(repoFilesState.files);
+        const { projects: projectList } = groupFileTreeByProject(treeIdx);
+        return (
+          <div className="dialog-overlay">
+            <section className="dialog-surface" role="dialog" aria-modal="true" aria-label="New document">
+              <h2>New document</h2>
+              <label className="wlc-label" htmlFor="new-doc-project">Project</label>
+              <select
+                id="new-doc-project"
+                className="wlc-input"
+                value={newDocTargetProject ?? ''}
+                onChange={(e) => setNewDocTargetProject(e.target.value || null)}
               >
-                Create
-              </button>
-              <button type="button" className="wlc-btn-ghost" onClick={() => setIsNewDocDialogOpen(false)}>
-                Cancel
-              </button>
-            </div>
-          </section>
-        </div>
-      )}
+                <option value="">No project (root)</option>
+                {projectList.map((p) => (
+                  <option key={p.directoryPath} value={p.directoryPath}>{p.label}</option>
+                ))}
+              </select>
+              <label className="wlc-label" htmlFor="new-doc-name">Document name</label>
+              <input
+                id="new-doc-name"
+                className="wlc-input"
+                type="text"
+                value={newDocFileName}
+                onChange={(e) => setNewDocFileName(e.target.value)}
+                placeholder="my-document"
+                autoFocus
+                onKeyDown={(e) => { if (e.key === 'Enter' && newDocFileName.trim()) void handleNewDocument(); }}
+              />
+              <div className="dialog-actions">
+                <button
+                  type="button"
+                  className="wlc-btn-primary"
+                  onClick={() => void handleNewDocument()}
+                  disabled={!newDocFileName.trim()}
+                >
+                  Create
+                </button>
+                <button type="button" className="wlc-btn-ghost" onClick={() => setIsNewDocDialogOpen(false)}>
+                  Cancel
+                </button>
+              </div>
+            </section>
+          </div>
+        );
+      })()}
 
       {isNewFolderDialogOpen && (
         <div className="dialog-overlay">

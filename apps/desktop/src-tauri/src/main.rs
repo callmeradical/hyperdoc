@@ -1,3 +1,3 @@
 fn main() {
-    hyperdoc_desktop_lib::run();
+    rorschach_md_lib::run();
 }

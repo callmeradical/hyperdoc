@@ -234,12 +234,12 @@ interface MockState {
   repos: Record<string, MockRepo>;
 }
 
-const MOCK_STORAGE_KEY = 'hyperdoc.mock.git.v1';
-const DEMO_REPO_PATH = '/demo/hyperdoc';
+const MOCK_STORAGE_KEY = 'rorschach.mock.git.v1';
+const DEMO_REPO_PATH = '/demo/rorschach';
 
-const DEMO_REPO_MARKDOWN = `# Hyperdoc Demo Repository\n\nThis repository is available in web preview mode.\n`;
+const DEMO_REPO_MARKDOWN = `# rorschach.md Demo Repository\n\nThis repository is available in web preview mode.\n`;
 
-const DEMO_SPEC_MARKDOWN = `# Product Specification\n\n## Goal\nBuild the workspace shell route for Hyperdoc.\n`;
+const DEMO_SPEC_MARKDOWN = `# Product Specification\n\n## Goal\nBuild the workspace shell route for rorschach.md.\n`;
 
 function hasTauriRuntime(): boolean {
   if (typeof window === 'undefined') {
@@ -621,7 +621,7 @@ function loadMockState(): MockState {
 
               const hash = typeof entry.hash === 'string' ? entry.hash : '';
               const message = typeof entry.message === 'string' ? entry.message : '';
-              const author = typeof entry.author === 'string' ? entry.author : 'Hyperdoc Mock <mock@hyperdoc.local>';
+              const author = typeof entry.author === 'string' ? entry.author : 'rorschach.md Mock <mock@rorschach.local>';
               const timestamp =
                 typeof entry.timestamp === 'number' ? entry.timestamp : Math.floor(Date.now() / 1000);
               const changedFiles = Array.isArray(entry.changedFiles)
@@ -910,7 +910,7 @@ function createMockClient(): GitClient {
       const commit: MockCommit = {
         hash: `mock-${timestamp.toString(16)}-${Math.random().toString(16).slice(2, 10)}`,
         message: normalizedMessage,
-        author: 'Hyperdoc Mock <mock@hyperdoc.local>',
+        author: 'rorschach.md Mock <mock@rorschach.local>',
         timestamp,
         changedFiles,
         filePatches
