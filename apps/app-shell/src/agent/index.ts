@@ -1,12 +1,14 @@
 import { loadMemory, addUserContext, setDocumentSummary, type AgentMemory } from './memory';
 import { loadConversation, appendMessage, clearConversation, type Conversation } from './conversations';
 import { AGENT_TOOLS, type ToolResult, type ToolName } from './tools';
-import { getProviderForModel, getApiKeyForProvider, loadLLMConfig, type LLMMessage, type LLMTool } from './providers';
+import { getProviderForModel, getApiKeyForProvider } from './provider-registry';
+import { getPluginValue } from '../settings/store';
+import type { LLMMessage, LLMTool } from './providers';
 
 export type { ToolResult } from './tools';
 export { loadConversation, clearConversation, listAllConversationKeys, clearAllConversations, type Conversation, type ConversationMessage } from './conversations';
 export { loadMemory, type AgentMemory } from './memory';
-export { MODEL_OPTIONS, loadLLMConfig, saveLLMConfig, type LLMConfig } from './providers';
+export { getRegisteredModels } from './provider-registry';
 
 export interface AgentContext {
   documentPath: string | null;
@@ -71,12 +73,12 @@ export async function sendMessage(
   userMessage: string,
   context: AgentContext
 ): Promise<AgentResponse> {
-  const config = loadLLMConfig();
-  const match = getProviderForModel(config.selectedModel);
+  const selectedModel = getPluginValue('ai-assistant', 'selectedModel') || 'claude-sonnet-4-20250514';
+  const match = getProviderForModel(selectedModel);
 
   if (!match) {
     return {
-      text: `Unknown model: ${config.selectedModel}. Check your settings.`,
+      text: `Unknown model: ${selectedModel}. Check your settings.`,
       toolCalls: [],
       conversation: loadConversation(context.documentPath),
       error: 'unknown_model'
@@ -109,7 +111,7 @@ export async function sendMessage(
   try {
     const response = await provider.sendMessage({
       apiKey,
-      model: config.selectedModel,
+      model: selectedModel,
       system: buildSystemPrompt(memory, context),
       messages: buildMessages(conversation, context, userMessage),
       tools,

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { loadConversation, listAllConversationKeys, clearAllConversations, clearConversation, MODEL_OPTIONS, loadLLMConfig, saveLLMConfig } from '../agent';
+import { loadConversation, listAllConversationKeys, clearAllConversations, clearConversation, getRegisteredModels } from '../agent';
 import { loadMemory, saveMemory, type AgentMemory } from '../agent/memory';
-import type { LLMConfig } from '../agent/providers';
+import { getCoreValue, setCoreValue, getPluginValue, setPluginValue } from '../settings/store';
 
 export interface SettingsValues {
   theme: 'dark' | 'light';
@@ -35,7 +35,12 @@ export function SettingsView({ values, onSave, onClose }: SettingsViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [conversationKeys, setConversationKeys] = useState<string[]>([]);
   const [memory, setMemory] = useState<AgentMemory>(loadMemory);
-  const [llmConfig, setLlmConfig] = useState<LLMConfig>(loadLLMConfig);
+  const [selectedModel, setSelectedModel] = useState(() => getCoreValue('ai.selectedModel') || 'claude-sonnet-4-20250514');
+  const [anthropicKey, setAnthropicKey] = useState(() => getPluginValue('anthropic', 'apiKey'));
+  const [openaiKey, setOpenaiKey] = useState(() => getPluginValue('openai', 'apiKey'));
+  const [openrouterKey, setOpenrouterKey] = useState(() => getPluginValue('openrouter', 'apiKey'));
+  const [openaiBaseUrl, setOpenaiBaseUrl] = useState(() => getPluginValue('openai', 'baseUrl') || 'https://api.openai.com/v1');
+  const [ollamaBaseUrl, setOllamaBaseUrl] = useState(() => getPluginValue('ollama', 'baseUrl') || 'http://localhost:11434');
 
   const refreshHistory = useCallback(() => {
     setConversationKeys(listAllConversationKeys());
@@ -62,7 +67,12 @@ export function SettingsView({ values, onSave, onClose }: SettingsViewProps) {
       }
       return;
     }
-    saveLLMConfig(llmConfig);
+    setCoreValue('ai.selectedModel', selectedModel);
+    setPluginValue('anthropic', 'apiKey', anthropicKey);
+    setPluginValue('openai', 'apiKey', openaiKey);
+    setPluginValue('openrouter', 'apiKey', openrouterKey);
+    setPluginValue('openai', 'baseUrl', openaiBaseUrl);
+    setPluginValue('ollama', 'baseUrl', ollamaBaseUrl);
     onSave(draft);
   };
 
@@ -203,12 +213,12 @@ export function SettingsView({ values, onSave, onClose }: SettingsViewProps) {
           <div className="settings-field">
             <label className="settings-label">Model</label>
             <div className="settings-toggle-group">
-              {MODEL_OPTIONS.map((m) => (
+              {getRegisteredModels().map((m) => (
                 <button
                   key={m.id}
                   type="button"
-                  className={`settings-toggle${llmConfig.selectedModel === m.id ? ' settings-toggle-active' : ''}`}
-                  onClick={() => setLlmConfig((c) => ({ ...c, selectedModel: m.id }))}
+                  className={`settings-toggle${selectedModel === m.id ? ' settings-toggle-active' : ''}`}
+                  onClick={() => setSelectedModel(m.id)}
                 >
                   {m.label}
                 </button>
@@ -222,8 +232,8 @@ export function SettingsView({ values, onSave, onClose }: SettingsViewProps) {
               id="settings-anthropic-key"
               className="settings-input"
               type="password"
-              value={llmConfig.anthropicApiKey}
-              onChange={(e) => setLlmConfig((c) => ({ ...c, anthropicApiKey: e.target.value }))}
+              value={anthropicKey}
+              onChange={(e) => setAnthropicKey(e.target.value)}
               placeholder="sk-ant-..."
             />
             <p className="settings-hint">Required for Claude models.</p>
@@ -235,8 +245,8 @@ export function SettingsView({ values, onSave, onClose }: SettingsViewProps) {
               id="settings-openai-key"
               className="settings-input"
               type="password"
-              value={llmConfig.openaiApiKey}
-              onChange={(e) => setLlmConfig((c) => ({ ...c, openaiApiKey: e.target.value }))}
+              value={openaiKey}
+              onChange={(e) => setOpenaiKey(e.target.value)}
               placeholder="sk-..."
             />
             <p className="settings-hint">Required for GPT models.</p>
@@ -248,8 +258,8 @@ export function SettingsView({ values, onSave, onClose }: SettingsViewProps) {
               id="settings-openrouter-key"
               className="settings-input"
               type="password"
-              value={llmConfig.openrouterApiKey}
-              onChange={(e) => setLlmConfig((c) => ({ ...c, openrouterApiKey: e.target.value }))}
+              value={openrouterKey}
+              onChange={(e) => setOpenrouterKey(e.target.value)}
               placeholder="sk-or-..."
             />
             <p className="settings-hint">Access Claude, GPT, Gemini, Llama, DeepSeek and more via one key. Get one at openrouter.ai.</p>
@@ -261,8 +271,8 @@ export function SettingsView({ values, onSave, onClose }: SettingsViewProps) {
               id="settings-openai-base"
               className="settings-input"
               type="text"
-              value={llmConfig.openaiBaseUrl}
-              onChange={(e) => setLlmConfig((c) => ({ ...c, openaiBaseUrl: e.target.value }))}
+              value={openaiBaseUrl}
+              onChange={(e) => setOpenaiBaseUrl(e.target.value)}
               placeholder="https://api.openai.com/v1"
             />
             <p className="settings-hint">Change this to use Groq, Together, Mistral, or any OpenAI-compatible API.</p>
@@ -274,8 +284,8 @@ export function SettingsView({ values, onSave, onClose }: SettingsViewProps) {
               id="settings-ollama-base"
               className="settings-input"
               type="text"
-              value={llmConfig.ollamaBaseUrl}
-              onChange={(e) => setLlmConfig((c) => ({ ...c, ollamaBaseUrl: e.target.value }))}
+              value={ollamaBaseUrl}
+              onChange={(e) => setOllamaBaseUrl(e.target.value)}
               placeholder="http://localhost:11434"
             />
             <p className="settings-hint">For local models via Ollama. No API key needed.</p>

@@ -1248,15 +1248,6 @@ export function MarkdownEditor({
             </button>
           );
         })}
-        <button
-          type="button"
-          className={emojiPickerOpen ? 'hyperdoc-editor-tool hyperdoc-editor-tool-active' : 'hyperdoc-editor-tool'}
-          onClick={handleToggleEmojiPicker}
-          aria-pressed={emojiPickerOpen}
-          title="Emoji picker"
-        >
-          Emoji
-        </button>
       </nav>
 
       {tableControlsVisible ? (

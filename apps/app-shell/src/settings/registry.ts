@@ -1,4 +1,4 @@
-export type SettingType = 'toggle' | 'select' | 'text' | 'password' | 'number' | 'pills';
+export type SettingType = 'toggle' | 'select' | 'text' | 'password' | 'number' | 'pills' | 'stepper';
 
 export interface SettingOption {
   value: string;
@@ -10,8 +10,12 @@ export interface SettingDefinition {
   label: string;
   description?: string;
   category: string;
+  /** Visual grouping within a category (e.g. provider name) */
+  group?: string;
   type: SettingType;
   options?: SettingOption[];
+  /** Async loader for options — if provided, replaces static options once resolved */
+  loadOptions?(): Promise<SettingOption[]>;
   placeholder?: string;
   getValue(): string;
   setValue(value: string): void;

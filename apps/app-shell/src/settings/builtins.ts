@@ -1,116 +1,125 @@
 import { registerCategory, registerSetting } from './registry';
 import { registerFabAction } from './fab-registry';
-import { loadLLMConfig, saveLLMConfig, MODEL_OPTIONS } from '../agent/providers';
+import { registerKeybinding } from './keybindings';
+import { THEMES, applyTheme } from '@hyperdoc/themes';
+import { getCoreValue, setCoreValue } from './store';
+
+const DEFAULT_EDITOR_FONT = 'Menlo, monospace';
+
+const PRESET_FONTS = [
+  { value: 'Menlo, monospace', label: 'Mono (Menlo)' },
+  { value: 'Inter, -apple-system, sans-serif', label: 'Sans (Inter)' },
+  { value: 'Georgia, serif', label: 'Serif (Georgia)' },
+  { value: '-apple-system, system-ui, sans-serif', label: 'System UI' },
+];
+
+let _systemFontOptions: { value: string; label: string }[] | null = null;
+
+async function loadSystemFonts(): Promise<{ value: string; label: string }[]> {
+  if (_systemFontOptions) return _systemFontOptions;
+
+  const presets = [...PRESET_FONTS];
+
+  try {
+    if ('queryLocalFonts' in window) {
+      const fonts = await (window as unknown as { queryLocalFonts(): Promise<{ family: string }[]> }).queryLocalFonts();
+      const families = new Set<string>();
+      const presetValues = new Set(PRESET_FONTS.map((p) => p.value));
+      for (const font of fonts) {
+        if (font.family && !families.has(font.family)) {
+          families.add(font.family);
+        }
+      }
+      const sorted = Array.from(families).sort((a, b) => a.localeCompare(b));
+      const systemOptions = sorted
+        .filter((f) => !presetValues.has(f))
+        .map((f) => ({ value: `"${f}"`, label: f }));
+      _systemFontOptions = [...presets, ...systemOptions];
+      return _systemFontOptions;
+    }
+  } catch {
+    // Permission denied or API unavailable
+  }
+
+  _systemFontOptions = presets;
+  return _systemFontOptions;
+}
+
+// ── Side-effect helpers ──
+
+function applyEditorFont(family: string): void {
+  document.documentElement.style.setProperty('--hd-font-editor', family);
+}
+
+function applyEditorFontSize(size: number): void {
+  document.documentElement.style.setProperty('--hd-font-size-editor', `${size}px`);
+}
 
 export interface BuiltinSettingsBindings {
-  getTheme(): string;
-  setTheme(theme: string): void;
   getFontSize(): number;
   setFontSize(size: number): void;
-  getPublishTarget(): string;
-  setPublishTarget(path: string): void;
 }
 
 export function registerBuiltinSettings(bindings: BuiltinSettingsBindings): void {
-  // Categories
+  // Apply persisted values on startup
+  const savedTheme = getCoreValue('theme') || 'rorschach-dark';
+  applyTheme(savedTheme);
+
+  const savedFont = getCoreValue('editor.font') || DEFAULT_EDITOR_FONT;
+  applyEditorFont(savedFont);
+
+  const savedSize = getCoreValue('editor.fontSize');
+  if (savedSize) applyEditorFontSize(Number(savedSize));
+
+  // ── Categories ──
   registerCategory({ id: 'appearance', label: 'Appearance', icon: '\uD83C\uDFA8', order: 1 });
   registerCategory({ id: 'editor', label: 'Editor', icon: '\u270E', order: 2 });
-  registerCategory({ id: 'ai', label: 'AI Assistant', icon: '\uD83E\uDD16', order: 3 });
-  registerCategory({ id: 'publishing', label: 'Publishing', icon: '\uD83D\uDE80', order: 4 });
+  registerCategory({ id: 'publishing', label: 'Publishing', icon: '\uD83D\uDE80', order: 3 });
+  registerCategory({ id: 'keybindings', label: 'Keybindings', icon: '\u2328', order: 4 });
+  // NOTE: 'ai' category is registered by the AI Assistant plugin (ai-assistant-plugin.ts)
 
-  // Appearance
+  // ── Core: Appearance ──
+
   registerSetting({
     id: 'appearance.theme',
     label: 'Theme',
-    description: 'Switch between dark and light mode',
+    description: 'Choose a color theme',
     category: 'appearance',
-    type: 'pills',
-    options: [{ value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }],
-    getValue: bindings.getTheme,
-    setValue: bindings.setTheme
+    type: 'select',
+    options: THEMES.map((t) => ({ value: t.key, label: t.name })),
+    getValue: () => getCoreValue('theme') || 'rorschach-dark',
+    setValue: (v) => { setCoreValue('theme', v); applyTheme(v); }
   });
 
-  // Editor
+  // ── Core: Editor ──
+
+  registerSetting({
+    id: 'editor.fontFamily',
+    label: 'Font',
+    description: 'Typeface for the document editor, TOC, and gates',
+    category: 'editor',
+    type: 'select',
+    options: PRESET_FONTS,
+    loadOptions: loadSystemFonts,
+    getValue: () => getCoreValue('editor.font') || DEFAULT_EDITOR_FONT,
+    setValue: (v) => { setCoreValue('editor.font', v); applyEditorFont(v); }
+  });
+
   registerSetting({
     id: 'editor.fontSize',
-    label: 'Font Size',
-    description: 'Editor text size in pixels',
+    label: 'Text Size',
+    description: 'TOC and gates scale proportionally',
     category: 'editor',
-    type: 'pills',
-    options: [14, 16, 17, 18, 20, 22, 24].map((s) => ({ value: String(s), label: String(s) })),
-    getValue: () => String(bindings.getFontSize()),
-    setValue: (v) => bindings.setFontSize(Number(v))
+    type: 'stepper',
+    getValue: () => getCoreValue('editor.fontSize') || String(bindings.getFontSize()),
+    setValue: (v) => {
+      setCoreValue('editor.fontSize', v);
+      bindings.setFontSize(Number(v));
+    }
   });
 
-  // AI - Model
-  registerSetting({
-    id: 'ai.model',
-    label: 'Model',
-    description: 'Select which AI model to use',
-    category: 'ai',
-    type: 'select',
-    options: MODEL_OPTIONS.map((m) => ({ value: m.id, label: m.label })),
-    getValue: () => loadLLMConfig().selectedModel,
-    setValue: (v) => saveLLMConfig({ ...loadLLMConfig(), selectedModel: v })
-  });
+  // ── Core: Publishing ──
 
-  // AI - Keys
-  registerSetting({
-    id: 'ai.anthropicKey',
-    label: 'Anthropic API Key',
-    description: 'Required for Claude models',
-    category: 'ai',
-    type: 'password',
-    placeholder: 'sk-ant-...',
-    getValue: () => loadLLMConfig().anthropicApiKey,
-    setValue: (v) => saveLLMConfig({ ...loadLLMConfig(), anthropicApiKey: v })
-  });
-
-  registerSetting({
-    id: 'ai.openaiKey',
-    label: 'OpenAI API Key',
-    description: 'Required for GPT models',
-    category: 'ai',
-    type: 'password',
-    placeholder: 'sk-...',
-    getValue: () => loadLLMConfig().openaiApiKey,
-    setValue: (v) => saveLLMConfig({ ...loadLLMConfig(), openaiApiKey: v })
-  });
-
-  registerSetting({
-    id: 'ai.openrouterKey',
-    label: 'OpenRouter API Key',
-    description: 'Access many models via one key — openrouter.ai',
-    category: 'ai',
-    type: 'password',
-    placeholder: 'sk-or-...',
-    getValue: () => loadLLMConfig().openrouterApiKey,
-    setValue: (v) => saveLLMConfig({ ...loadLLMConfig(), openrouterApiKey: v })
-  });
-
-  registerSetting({
-    id: 'ai.openaiBaseUrl',
-    label: 'OpenAI Base URL',
-    description: 'Change for Groq, Together, Mistral, or any OpenAI-compatible API',
-    category: 'ai',
-    type: 'text',
-    placeholder: 'https://api.openai.com/v1',
-    getValue: () => loadLLMConfig().openaiBaseUrl,
-    setValue: (v) => saveLLMConfig({ ...loadLLMConfig(), openaiBaseUrl: v })
-  });
-
-  registerSetting({
-    id: 'ai.ollamaBaseUrl',
-    label: 'Ollama Base URL',
-    description: 'For local models via Ollama',
-    category: 'ai',
-    type: 'text',
-    placeholder: 'http://localhost:11434',
-    getValue: () => loadLLMConfig().ollamaBaseUrl,
-    setValue: (v) => saveLLMConfig({ ...loadLLMConfig(), ollamaBaseUrl: v })
-  });
-
-  // Publishing
   registerSetting({
     id: 'publishing.target',
     label: 'Target Repository',
@@ -118,13 +127,28 @@ export function registerBuiltinSettings(bindings: BuiltinSettingsBindings): void
     category: 'publishing',
     type: 'text',
     placeholder: '/path/to/target-repo',
-    getValue: bindings.getPublishTarget,
-    setValue: bindings.setPublishTarget
+    getValue: () => getCoreValue('publishing.target'),
+    setValue: (v) => setCoreValue('publishing.target', v)
   });
 
-  // Built-in FAB actions
+  // ── Keybindings ──
+
+  registerKeybinding({ id: 'new-doc', label: 'New document', keys: 'Cmd+N', category: 'Documents' });
+  registerKeybinding({ id: 'new-project', label: 'New project', keys: 'Cmd+Shift+N', category: 'Documents' });
+  registerKeybinding({ id: 'delete-doc', label: 'Delete document', keys: 'Cmd+Delete', category: 'Documents' });
+  registerKeybinding({ id: 'save', label: 'Save document', keys: 'Cmd+S', category: 'Documents' });
+  registerKeybinding({ id: 'settings', label: 'Open settings', keys: 'Cmd+,', category: 'Navigation' });
+  registerKeybinding({ id: 'keybindings', label: 'Show keyboard shortcuts', keys: 'Cmd+?', category: 'Navigation' });
+  registerKeybinding({ id: 'font-up', label: 'Increase font size', keys: 'Cmd+Plus', category: 'Editor' });
+  registerKeybinding({ id: 'font-down', label: 'Decrease font size', keys: 'Cmd+Minus', category: 'Editor' });
+  registerKeybinding({ id: 'font-reset', label: 'Reset font size', keys: 'Cmd+0', category: 'Editor' });
+  registerKeybinding({ id: 'select-all', label: 'Select all (editor)', keys: 'Cmd+A', category: 'Editor' });
+  registerKeybinding({ id: 'dismiss', label: 'Close / dismiss', keys: 'Esc', category: 'Navigation' });
+
+  // ── FAB actions ──
+
   registerFabAction({ id: 'publish', label: 'Publish', icon: '\u25B2', order: 1, accent: true, handler: () => {} });
-  registerFabAction({ id: 'ai-assistant', label: 'AI Assistant', icon: '\u270E', order: 2, handler: () => {} });
+  // NOTE: 'ai-assistant' FAB action is registered by the AI Assistant plugin
   registerFabAction({ id: 'collaborate', label: 'Collaborate', icon: '\uD83D\uDC65', order: 3, handler: () => {} });
   registerFabAction({ id: 'export-pdf', label: 'Export PDF', icon: '\uD83D\uDCC4', order: 4, handler: () => {} });
   registerFabAction({ id: 'version-history', label: 'Version History', icon: '\uD83D\uDD51', order: 5, handler: () => {} });

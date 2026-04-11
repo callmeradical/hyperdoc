@@ -1,8 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getCategories, getSettingsByCategory, searchSettings, type SettingDefinition } from './registry';
+import { getKeybindings, getKeybindingCategories } from './keybindings';
 
 function SettingRow({ setting }: { setting: SettingDefinition }) {
   const [value, setValue] = useState(setting.getValue());
+  const [options, setOptions] = useState(setting.options ?? []);
+
+  useEffect(() => {
+    if (setting.loadOptions) {
+      setting.loadOptions().then(setOptions);
+    }
+  }, [setting]);
 
   const handleChange = (v: string) => {
     setValue(v);
@@ -16,9 +24,9 @@ function SettingRow({ setting }: { setting: SettingDefinition }) {
         {setting.description && <span className="sp-setting-desc">{setting.description}</span>}
       </div>
       <div className="sp-setting-control">
-        {setting.type === 'pills' && setting.options && (
+        {setting.type === 'pills' && options.length > 0 && (
           <div className="sp-pills">
-            {setting.options.map((opt) => (
+            {options.map((opt) => (
               <button
                 key={opt.value}
                 type="button"
@@ -30,9 +38,9 @@ function SettingRow({ setting }: { setting: SettingDefinition }) {
             ))}
           </div>
         )}
-        {setting.type === 'select' && setting.options && (
+        {setting.type === 'select' && options.length > 0 && (
           <select className="sp-select" value={value} onChange={(e) => handleChange(e.target.value)}>
-            {setting.options.map((opt) => (
+            {options.map((opt) => (
               <option key={opt.value} value={opt.value}>{opt.label}</option>
             ))}
           </select>
@@ -51,6 +59,13 @@ function SettingRow({ setting }: { setting: SettingDefinition }) {
             {value === 'true' ? 'On' : 'Off'}
           </button>
         )}
+        {setting.type === 'stepper' && (
+          <div className="sp-stepper">
+            <button type="button" className="sp-stepper-btn" onClick={() => handleChange(String(Math.max(8, Number(value) - 1)))}>-</button>
+            <span className="sp-stepper-value">{value}</span>
+            <button type="button" className="sp-stepper-btn" onClick={() => handleChange(String(Math.min(48, Number(value) + 1)))}>+</button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -66,8 +81,14 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
   const searchRef = useRef<HTMLInputElement>(null);
 
   const categories = useMemo(getCategories, []);
-  const coreCategories = useMemo(() => categories.filter((c) => c.id !== 'ai'), [categories]);
-  const pluginCategories = useMemo(() => categories.filter((c) => c.id === 'ai'), [categories]);
+  const coreCategories = useMemo(() => {
+    const ids = new Set(['appearance', 'editor', 'publishing', 'keybindings']);
+    return categories.filter((c) => ids.has(c.id));
+  }, [categories]);
+  const pluginCategories = useMemo(() => {
+    const ids = new Set(['appearance', 'editor', 'publishing', 'keybindings']);
+    return categories.filter((c) => !ids.has(c.id));
+  }, [categories]);
 
   const isSearching = query.trim().length > 0;
   const searchResults = useMemo(() => searchSettings(query), [query]);
@@ -113,11 +134,46 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
         </div>
       )}
 
-      {/* Category page */}
-      {!isSearching && activePage && (
+      {/* Category page (with optional group headings) */}
+      {!isSearching && activePage && activePage !== 'keybindings' && (() => {
+        const ungrouped = pageSettings.filter((s) => !s.group);
+        const groupMap = new Map<string, typeof pageSettings>();
+        for (const s of pageSettings) {
+          if (s.group) {
+            const list = groupMap.get(s.group) ?? [];
+            list.push(s);
+            groupMap.set(s.group, list);
+          }
+        }
+        return (
+          <div className="sp-list sp-list-full">
+            <h2 className="sp-page-title">{pageTitle}</h2>
+            {ungrouped.map((s) => <SettingRow key={s.id} setting={s} />)}
+            {[...groupMap.entries()].map(([group, settings]) => (
+              <div key={group} className="sp-group">
+                <div className="sp-group-label">{group}</div>
+                {settings.map((s) => <SettingRow key={s.id} setting={s} />)}
+              </div>
+            ))}
+          </div>
+        );
+      })()}
+
+      {/* Keybindings page (special) */}
+      {!isSearching && activePage === 'keybindings' && (
         <div className="sp-list sp-list-full">
-          <h2 className="sp-page-title">{pageTitle}</h2>
-          {pageSettings.map((s) => <SettingRow key={s.id} setting={s} />)}
+          <h2 className="sp-page-title">Keybindings</h2>
+          {getKeybindingCategories().map((cat) => (
+            <div key={cat} className="sp-kb-group">
+              <div className="sp-kb-cat">{cat}</div>
+              {getKeybindings().filter((b) => b.category === cat).map((kb) => (
+                <div key={kb.id} className="sp-kb-row">
+                  <span className="sp-kb-label">{kb.label}</span>
+                  <kbd className="sp-kb-keys">{kb.keys}</kbd>
+                </div>
+              ))}
+            </div>
+          ))}
         </div>
       )}
 

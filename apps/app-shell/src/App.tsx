@@ -19,9 +19,12 @@ import { PrdScoreMargin } from './components/PrdScoreMargin';
 import { PrdScorePanel } from './components/PrdScorePanel';
 import { TableOfContents } from './components/TableOfContents';
 import { SelectionToolbar } from './components/SelectionToolbar';
+import { KeybindingsOverlay } from './components/KeybindingsOverlay';
 import { SettingsPanel } from './settings/SettingsPanel';
 import { registerBuiltinSettings } from './settings/builtins';
-import { loadBuiltinProviders } from './agent/provider-plugins';
+import { getCoreValue, setCoreValue } from './settings/store';
+import './agent/providers'; // registers all provider plugins as a side effect
+import { registerAiAssistantPlugin } from './agent/ai-assistant-plugin';
 import { BranchSwitcher } from './components/BranchSwitcher';
 import { CommitList } from './components/CommitList';
 import { DiffViewer } from './components/DiffViewer';
@@ -593,22 +596,18 @@ async function notifyUser(message: string): Promise<void> {
 }
 
 // Initialize plugin system (module-level, runs once)
-loadBuiltinProviders();
+// 1. Core settings (appearance, editor, publishing, keybindings)
 registerBuiltinSettings({
-  getTheme: () => document.documentElement.getAttribute('data-theme') ?? 'dark',
-  setTheme: (t) => document.documentElement.setAttribute('data-theme', t),
   getFontSize: () => {
     const v = document.documentElement.style.getPropertyValue('--hd-font-size-editor');
     return v ? parseInt(v, 10) : 17;
   },
-  setFontSize: (s) => document.documentElement.style.setProperty('--hd-font-size-editor', `${s}px`),
-  getPublishTarget: () => {
-    try { const r = localStorage.getItem('rorschach.publish-config.v1'); return r ? JSON.parse(r).targetRepoPath ?? '' : ''; } catch { return ''; }
+  setFontSize: (s) => {
+    document.documentElement.style.setProperty('--hd-font-size-editor', `${s}px`);
   },
-  setPublishTarget: (p) => {
-    localStorage.setItem('rorschach.publish-config.v1', JSON.stringify({ targetRepoPath: p }));
-  }
 });
+// 2. AI Assistant plugin (depends on provider plugins already being registered via import)
+registerAiAssistantPlugin();
 
 export function App() {
   const [pathname, setPathname] = useState(initialPathname);
@@ -626,7 +625,10 @@ export function App() {
 
   const [storeReady, setStoreReady] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState(true);
-  const [editorFontSize, setEditorFontSize] = useState(17);
+  const [editorFontSize, setEditorFontSize] = useState(() => {
+    const v = document.documentElement.style.getPropertyValue('--hd-font-size-editor');
+    return v ? parseInt(v, 10) : 17;
+  });
   const [filePreviews, setFilePreviews] = useState<FilePreview[]>([]);
   const [publishConfig, setPublishConfig] = useState<PublishConfig | null>(readPublishConfig);
   const [publishStatus, setPublishStatus] = useState<PublishStatusMap>(readPublishStatus);
@@ -645,6 +647,7 @@ export function App() {
   const [publishSettingsPath, setPublishSettingsPath] = useState('');
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isKeybindingsOpen, setIsKeybindingsOpen] = useState(false);
   const [triggerAiChat, setTriggerAiChat] = useState(false);
 
   const [repoFilesState, setRepoFilesState] = useState<RepoFilesState>({
@@ -704,7 +707,10 @@ export function App() {
   const settingsRepoId = route.kind === 'settings' ? route.repoId : null;
 
 
-  const systemThemeKey = useMemo(() => getDefaultThemeKey(prefersDarkMode), [prefersDarkMode]);
+  const storedThemeKey = useMemo(() => {
+    return getCoreValue('theme') || null;
+  }, []);
+  const systemThemeKey = useMemo(() => storedThemeKey ?? getDefaultThemeKey(prefersDarkMode), [storedThemeKey, prefersDarkMode]);
   const collabEndpoint = useMemo(() => readCollabEndpoint(), []);
   const activeRepoThemeOverride = activeRepo ? repoThemeOverrides[activeRepo.id] ?? null : null;
   const activeRepoEditorModeRaw = activeRepo ? repoEditorModeOverrides[activeRepo.id] : undefined;
@@ -802,11 +808,8 @@ export function App() {
   }, [themeKeyToApply]);
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', isDarkMode ? 'dark' : 'light');
-  }, [isDarkMode]);
-
-  useEffect(() => {
     document.documentElement.style.setProperty('--hd-font-size-editor', `${editorFontSize}px`);
+    setCoreValue('editor.fontSize', String(editorFontSize));
   }, [editorFontSize]);
 
   // Blur editor when publish drawer is open
@@ -1458,6 +1461,12 @@ export function App() {
       if (meta && e.key === ',') {
         e.preventDefault();
         setIsSettingsOpen((o) => !o);
+      }
+
+      // Cmd+? → show keybindings
+      if (meta && (e.key === '?' || (e.shiftKey && e.key === '/'))) {
+        e.preventDefault();
+        setIsKeybindingsOpen((o) => !o);
       }
 
       // Cmd+= / Cmd++ → increase font size
@@ -2698,7 +2707,19 @@ export function App() {
           <button
             type="button"
             className="header-icon-btn"
-            onClick={() => setIsDarkMode((d) => !d)}
+            onClick={() => {
+              const currentKey = getCoreValue('theme') || themeKeyToApply;
+              const current = getThemeByKey(currentKey);
+              if (!current) return;
+              const targetAppearance = current.appearance === 'dark' ? 'light' : 'dark';
+              const familyThemes = THEMES.filter((t) => t.family === current.family);
+              const counterpart = familyThemes.find((t) => t.appearance === targetAppearance);
+              if (counterpart) {
+                setCoreValue('theme', counterpart.key);
+                applyTheme(counterpart.key);
+                setIsDarkMode(counterpart.appearance === 'dark');
+              }
+            }}
             aria-label={isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'}
             title={isDarkMode ? 'Light mode' : 'Dark mode'}
           >
@@ -3157,6 +3178,9 @@ export function App() {
         </div>
       )}
 
+      {isKeybindingsOpen && (
+        <KeybindingsOverlay onClose={() => setIsKeybindingsOpen(false)} />
+      )}
     </main>
   );
 }
